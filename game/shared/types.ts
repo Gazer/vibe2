@@ -63,6 +63,9 @@ export type BuildingState = {
   visionRadius: number;
   productionQueue: EntityType[];
   productionTimer: number; // elapsed time in ms
+  constructionTimer: number; // elapsed time in ms (construction progress)
+  constructionDuration: number; // total time to build in ms
+  constructionStage: number; // 0-4, 4 = complete
 };
 
 // Resource node
@@ -186,21 +189,25 @@ export const GAME_CONSTANTS = {
   BASE: {
     health: 1000,
     visionRadius: 8,
+    constructionTime: 0, // instant (spawns at game start)
   },
   BARRACKS: {
     cost: 200,
     health: 500,
     visionRadius: 4,
+    constructionTime: 8000, // 8 seconds to build
   },
   FACTORY: {
     cost: 400,
     health: 600,
     visionRadius: 4,
+    constructionTime: 12000, // 12 seconds to build
   },
   TILE: {
     cost: 10,
     health: 9999,
     visionRadius: 2,
+    constructionTime: 3000, // 3 seconds to build
   },
 
   RESOURCE_PER_POINT: 10,   // Each resource point has 10 gold

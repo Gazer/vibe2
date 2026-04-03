@@ -139,13 +139,14 @@ export class Game {
       visionRadius: GAME_CONSTANTS.BASE.visionRadius,
       productionQueue: [],
       productionTimer: 0,
+      constructionTimer: 0,
+      constructionDuration: 0,
+      constructionStage: 4,
     };
     this.state.buildings.set(base.id, base);
 
-    // Spawn initial tiles around base
     for (let dx = -1; dx <= 1; dx++) {
       for (let dy = -1; dy <= 1; dy++) {
-        // Skip the very center where the base model is
         if (dx === 0 && dy === 0) continue;
 
         const tx = basePos.x + dx;
@@ -162,9 +163,14 @@ export class Game {
             visionRadius: GAME_CONSTANTS.TILE.visionRadius,
             productionQueue: [],
             productionTimer: 0,
+            constructionTimer: 0,
+            constructionDuration: 0,
+            constructionStage: 4,
           };
           this.state.buildings.set(tileBuilding.id, tileBuilding);
         }
+      }
+    }
       }
     }
 
@@ -452,6 +458,7 @@ export class Game {
     let cost = 0;
     let health = 0;
     let visionRadius = 4;
+    let constructionDuration = 0;
     let isTilePlacement = buildingType === 'tile';
 
     switch (buildingType) {
@@ -459,16 +466,19 @@ export class Game {
         cost = GAME_CONSTANTS.BARRACKS.cost;
         health = GAME_CONSTANTS.BARRACKS.health;
         visionRadius = GAME_CONSTANTS.BARRACKS.visionRadius;
+        constructionDuration = GAME_CONSTANTS.BARRACKS.constructionTime;
         break;
       case 'factory':
         cost = GAME_CONSTANTS.FACTORY.cost;
         health = GAME_CONSTANTS.FACTORY.health;
         visionRadius = GAME_CONSTANTS.FACTORY.visionRadius;
+        constructionDuration = GAME_CONSTANTS.FACTORY.constructionTime;
         break;
       case 'tile':
         cost = GAME_CONSTANTS.TILE.cost;
         health = GAME_CONSTANTS.TILE.health;
         visionRadius = GAME_CONSTANTS.TILE.visionRadius;
+        constructionDuration = GAME_CONSTANTS.TILE.constructionTime;
         break;
       default:
         return false;
@@ -545,8 +555,13 @@ export class Game {
       visionRadius,
       productionQueue: [],
       productionTimer: 0,
+      constructionTimer: 0,
+      constructionDuration,
+      constructionStage: constructionDuration === 0 ? 4 : 0,
     };
     this.state.buildings.set(building.id, building);
+
+    console.log(`🏗️ Started construction of ${buildingType} at (${tile.x}, ${tile.y}) - Duration: ${constructionDuration}ms`);
 
     return true;
   }
@@ -557,8 +572,8 @@ export class Game {
 
     if (!player || !building) return false;
     if (building.ownerId !== playerId) return false;
+    if (building.constructionStage < 4) return false;
 
-    // Validate building can train this unit
     let cost = 0;
     let health = 0;
     let visionRadius = 5;
@@ -775,7 +790,8 @@ export class Game {
 
     this.processProduction();
 
-    // Move units toward their targets
+    this.processConstruction();
+
     const tickSeconds = GAME_CONSTANTS.TICK_MS / 1000; // 0.05 seconds per tick
     
     for (const unit of this.state.units.values()) {
@@ -902,6 +918,30 @@ export class Game {
           building.productionTimer = 0;
           console.log(`🏭 ${unitType} trained at ${building.type} (${building.id})`);
         }
+      }
+    }
+  }
+
+  private processConstruction(): void {
+    const completedBuildings: EntityId[] = [];
+
+    for (const building of this.state.buildings.values()) {
+      if (building.constructionStage >= 4) continue;
+      if (building.constructionDuration === 0) continue;
+
+      building.constructionTimer += GAME_CONSTANTS.TICK_MS;
+
+      const stageDuration = building.constructionDuration / 4;
+      const newStage = Math.min(4, Math.floor(building.constructionTimer / stageDuration));
+
+      if (newStage !== building.constructionStage) {
+        building.constructionStage = newStage;
+        console.log(`🏗️ ${building.type} at stage ${building.constructionStage}/4`);
+      }
+
+      if (building.constructionStage >= 4) {
+        completedBuildings.push(building.id);
+        console.log(`✅ ${building.type} construction complete!`);
       }
     }
   }
