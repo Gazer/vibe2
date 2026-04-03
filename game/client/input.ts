@@ -40,6 +40,7 @@ export class InputHandler {
   private isSelecting = false;
   private selectionStart: { x: number; y: number } | null = null;
   private selectionBox: HTMLDivElement | null = null;
+  private wasDragSelection = false;
   
   // Build mode
   private buildMode: { type: EntityType; cost: number } | null = null;
@@ -314,6 +315,12 @@ export class InputHandler {
     }
     
     panel.classList.add('visible');
+
+    const building = this.game.getBuilding(buildingId);
+    if (building && building.constructionStage !== undefined && building.constructionStage < 4 && building.constructionDuration > 0) {
+      const constructionBar = document.getElementById('building-construction-bar');
+      if (constructionBar) constructionBar.style.display = 'block';
+    }
   }
 
   private hideBuildingPanel(): void {
@@ -321,6 +328,8 @@ export class InputHandler {
     if (panel) {
       panel.classList.remove('visible');
     }
+    const constructionBar = document.getElementById('building-construction-bar');
+    if (constructionBar) constructionBar.style.display = 'none';
   }
 
   private handleBuildingAction(action: BuildingAction, buildingId: EntityId): void {
@@ -476,7 +485,7 @@ export class InputHandler {
 
   private handleKeyPress(e: KeyboardEvent): void {
     switch (e.key.toLowerCase()) {
-      case 's':
+      case 'x':
         // Stop selected units
         if (this.selectedUnitIds.size > 0) {
           this.network.stopUnits(Array.from(this.selectedUnitIds));
@@ -672,6 +681,23 @@ export class InputHandler {
     const queueList = document.getElementById('building-queue-list');
     const progressBarContainer = document.getElementById('building-progress-bar-container');
     const progressFill = document.getElementById('building-progress-fill');
+
+    const constructionBar = document.getElementById('building-construction-bar');
+    const constructionFill = document.getElementById('building-construction-fill');
+    const constructionText = document.getElementById('building-construction-text');
+
+    if (building && constructionBar && constructionFill && constructionText) {
+      if (building.constructionStage !== undefined && building.constructionStage < 4 && building.constructionDuration > 0) {
+        constructionBar.style.display = 'block';
+        const progressPercent = Math.min(100, Math.max(0, (building.constructionTimer / building.constructionDuration) * 100));
+        constructionFill.style.width = `${progressPercent}%`;
+        constructionText.textContent = `${Math.floor(progressPercent)}% - Stage ${building.constructionStage}/4`;
+      } else {
+        constructionBar.style.display = 'none';
+        constructionFill.style.width = '0%';
+        constructionText.textContent = '';
+      }
+    }
 
     if (building && queueContainer && queueList && progressBarContainer && progressFill) {
       if (building.productionQueue && building.productionQueue.length > 0) {

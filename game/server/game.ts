@@ -171,8 +171,6 @@ export class Game {
         }
       }
     }
-      }
-    }
 
     // Spawn initial units using findFreeSpawnTile
     for (let i = 0; i < 3; i++) {

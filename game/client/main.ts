@@ -140,6 +140,8 @@ function updateUI(): void {
     if (selectionInfo) selectionInfo.style.display = "none";
     if (unitInfoPanel) unitInfoPanel.style.display = "none";
     if (buildingPanel) buildingPanel.style.display = "none";
+    const constructionBar = document.getElementById("building-construction-bar");
+    if (constructionBar) constructionBar.style.display = "none";
     if (minimapContainer) minimapContainer.style.display = "none";
     if (controlsHelp) controlsHelp.style.display = "none";
     

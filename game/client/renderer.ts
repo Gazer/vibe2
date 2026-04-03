@@ -1574,13 +1574,7 @@ export class Renderer {
 
   getBuildingAtGrid(gridPos: GridPos): { id: EntityId; type: string; ownerId: PlayerId } | null {
     for (const [id, building] of this.buildingsData) {
-      const size = building.type === 'base' ? 2 : building.type === 'factory' ? 1.8 : 1.5;
-      const halfSize = size / 2;
-      const bx = building.tile.x + 0.5;
-      const by = building.tile.y + 0.5;
-      
-      if (gridPos.x >= bx - halfSize && gridPos.x < bx + halfSize &&
-          gridPos.y >= by - halfSize && gridPos.y < by + halfSize) {
+      if (building.tile.x === gridPos.x && building.tile.y === gridPos.y) {
         return { id, type: building.type, ownerId: building.ownerId };
       }
     }
