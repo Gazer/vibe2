@@ -1,0 +1,1141 @@
+// ============================================
+// RTS Multiplayer Game - Three.js Renderer
+// Full visual redesign with detailed 3D models
+// ============================================
+
+import * as THREE from 'three';
+import type {
+  GridPos,
+  UnitState,
+  BuildingState,
+  ResourceState,
+  TileVisibility,
+  EntityId,
+  PlayerId,
+} from '../shared/types';
+import { GAME_CONSTANTS } from '../shared/types';
+
+const TILE_SIZE = 1;
+
+// Render entity with interpolation
+interface RenderEntity {
+  group: THREE.Group;
+  // Server state
+  serverTile: GridPos;
+  serverTargetTile?: GridPos;
+  serverMoveProgress: number;
+  // Client interpolated position
+  displayX: number;
+  displayY: number;
+  // Rotation
+  currentAngle: number; // current Y rotation in radians
+  targetAngle: number;  // target Y rotation
+  // Unit info
+  speed: number;
+  ownerId: PlayerId;
+  type: string;
+}
+
+interface RenderBuilding {
+  group: THREE.Group;
+  tile: GridPos;
+  ownerId: PlayerId;
+  type: string;
+}
+
+interface RenderResource {
+  group: THREE.Group;
+  tile: GridPos;
+}
+
+// ============================================
+// Model Factory - Creates detailed 3D models
+// ============================================
+
+function createSoldierModel(teamColor: number): THREE.Group {
+  const group = new THREE.Group();
+  const skin = 0xf0c8a0;
+  const uniform = teamColor;
+  const darkUniform = new THREE.Color(teamColor).multiplyScalar(0.7).getHex();
+  const bootColor = 0x2c1810;
+
+  // Legs (two cylinders)
+  const legGeo = new THREE.CylinderGeometry(0.06, 0.06, 0.2, 6);
+  const legMat = new THREE.MeshStandardMaterial({ color: darkUniform });
+  const leftLeg = new THREE.Mesh(legGeo, legMat);
+  leftLeg.position.set(-0.07, 0.1, 0);
+  group.add(leftLeg);
+  const rightLeg = new THREE.Mesh(legGeo, legMat);
+  rightLeg.position.set(0.07, 0.1, 0);
+  group.add(rightLeg);
+
+  // Boots
+  const bootGeo = new THREE.BoxGeometry(0.1, 0.06, 0.14);
+  const bootMat = new THREE.MeshStandardMaterial({ color: bootColor });
+  const leftBoot = new THREE.Mesh(bootGeo, bootMat);
+  leftBoot.position.set(-0.07, 0.02, 0.01);
+  group.add(leftBoot);
+  const rightBoot = new THREE.Mesh(bootGeo, bootMat);
+  rightBoot.position.set(0.07, 0.02, 0.01);
+  group.add(rightBoot);
+
+  // Torso
+  const torsoGeo = new THREE.BoxGeometry(0.22, 0.2, 0.14);
+  const torsoMat = new THREE.MeshStandardMaterial({ color: uniform });
+  const torso = new THREE.Mesh(torsoGeo, torsoMat);
+  torso.position.set(0, 0.3, 0);
+  group.add(torso);
+
+  // Arms
+  const armGeo = new THREE.CylinderGeometry(0.04, 0.04, 0.2, 6);
+  const armMat = new THREE.MeshStandardMaterial({ color: uniform });
+  const leftArm = new THREE.Mesh(armGeo, armMat);
+  leftArm.position.set(-0.15, 0.3, 0);
+  leftArm.rotation.z = 0.15;
+  group.add(leftArm);
+  const rightArm = new THREE.Mesh(armGeo, armMat);
+  rightArm.position.set(0.15, 0.28, 0.05);
+  rightArm.rotation.z = -0.15;
+  rightArm.rotation.x = -0.5;
+  group.add(rightArm);
+
+  // Head
+  const headGeo = new THREE.SphereGeometry(0.08, 8, 8);
+  const headMat = new THREE.MeshStandardMaterial({ color: skin });
+  const head = new THREE.Mesh(headGeo, headMat);
+  head.position.set(0, 0.46, 0);
+  group.add(head);
+
+  // Helmet
+  const helmetGeo = new THREE.SphereGeometry(0.09, 8, 8, 0, Math.PI * 2, 0, Math.PI * 0.6);
+  const helmetMat = new THREE.MeshStandardMaterial({ color: darkUniform });
+  const helmet = new THREE.Mesh(helmetGeo, helmetMat);
+  helmet.position.set(0, 0.48, 0);
+  group.add(helmet);
+
+  // Rifle (thin cylinder)
+  const rifleGeo = new THREE.CylinderGeometry(0.015, 0.015, 0.35, 4);
+  const rifleMat = new THREE.MeshStandardMaterial({ color: 0x333333 });
+  const rifle = new THREE.Mesh(rifleGeo, rifleMat);
+  rifle.position.set(0.18, 0.32, 0.1);
+  rifle.rotation.x = -0.6;
+  group.add(rifle);
+
+  // Team color base ring
+  const ringGeo = new THREE.RingGeometry(0.2, 0.28, 16);
+  const ringMat = new THREE.MeshBasicMaterial({ color: teamColor, side: THREE.DoubleSide, transparent: true, opacity: 0.7 });
+  const ring = new THREE.Mesh(ringGeo, ringMat);
+  ring.rotation.x = -Math.PI / 2;
+  ring.position.y = 0.01;
+  group.add(ring);
+
+  return group;
+}
+
+function createTankModel(teamColor: number): THREE.Group {
+  const group = new THREE.Group();
+  const darkColor = new THREE.Color(teamColor).multiplyScalar(0.6).getHex();
+  const trackColor = 0x222222;
+
+  // Tracks (left and right)
+  const trackGeo = new THREE.BoxGeometry(0.18, 0.12, 0.7);
+  const trackMat = new THREE.MeshStandardMaterial({ color: trackColor, roughness: 0.9 });
+  const leftTrack = new THREE.Mesh(trackGeo, trackMat);
+  leftTrack.position.set(-0.28, 0.06, 0);
+  group.add(leftTrack);
+  const rightTrack = new THREE.Mesh(trackGeo, trackMat);
+  rightTrack.position.set(0.28, 0.06, 0);
+  group.add(rightTrack);
+
+  // Track wheels (small circles on sides)
+  const wheelGeo = new THREE.CylinderGeometry(0.05, 0.05, 0.04, 8);
+  const wheelMat = new THREE.MeshStandardMaterial({ color: 0x444444 });
+  for (let i = -1; i <= 1; i++) {
+    for (const side of [-0.3, 0.3]) {
+      const wheel = new THREE.Mesh(wheelGeo, wheelMat);
+      wheel.rotation.z = Math.PI / 2;
+      wheel.position.set(side, 0.06, i * 0.22);
+      group.add(wheel);
+    }
+  }
+
+  // Hull body
+  const hullGeo = new THREE.BoxGeometry(0.5, 0.15, 0.65);
+  const hullMat = new THREE.MeshStandardMaterial({ color: darkColor, roughness: 0.7 });
+  const hull = new THREE.Mesh(hullGeo, hullMat);
+  hull.position.set(0, 0.17, 0);
+  group.add(hull);
+
+  // Front slope
+  const frontGeo = new THREE.BoxGeometry(0.48, 0.1, 0.15);
+  const front = new THREE.Mesh(frontGeo, hullMat);
+  front.position.set(0, 0.2, -0.35);
+  front.rotation.x = -0.4;
+  group.add(front);
+
+  // Turret base (rotatable part)
+  const turretBaseGeo = new THREE.CylinderGeometry(0.18, 0.2, 0.1, 8);
+  const turretMat = new THREE.MeshStandardMaterial({ color: teamColor, roughness: 0.6 });
+  const turretBase = new THREE.Mesh(turretBaseGeo, turretMat);
+  turretBase.position.set(0, 0.28, -0.02);
+  group.add(turretBase);
+
+  // Turret top
+  const turretTopGeo = new THREE.BoxGeometry(0.25, 0.08, 0.22);
+  const turretTop = new THREE.Mesh(turretTopGeo, turretMat);
+  turretTop.position.set(0, 0.34, -0.02);
+  group.add(turretTop);
+
+  // Main cannon barrel
+  const barrelGeo = new THREE.CylinderGeometry(0.03, 0.035, 0.45, 8);
+  const barrelMat = new THREE.MeshStandardMaterial({ color: 0x444444, metalness: 0.5 });
+  const barrel = new THREE.Mesh(barrelGeo, barrelMat);
+  barrel.rotation.x = Math.PI / 2;
+  barrel.position.set(0, 0.33, -0.38);
+  group.add(barrel);
+
+  // Barrel tip (muzzle brake)
+  const muzzleGeo = new THREE.CylinderGeometry(0.04, 0.04, 0.05, 8);
+  const muzzle = new THREE.Mesh(muzzleGeo, barrelMat);
+  muzzle.rotation.x = Math.PI / 2;
+  muzzle.position.set(0, 0.33, -0.61);
+  group.add(muzzle);
+
+  // Team color ring
+  const ringGeo = new THREE.RingGeometry(0.3, 0.38, 16);
+  const ringMat = new THREE.MeshBasicMaterial({ color: teamColor, side: THREE.DoubleSide, transparent: true, opacity: 0.7 });
+  const ring = new THREE.Mesh(ringGeo, ringMat);
+  ring.rotation.x = -Math.PI / 2;
+  ring.position.y = 0.01;
+  group.add(ring);
+
+  return group;
+}
+
+function createHarvesterModel(teamColor: number): THREE.Group {
+  const group = new THREE.Group();
+  const bodyColor = 0xe8a525;
+  const darkYellow = 0xc48820;
+  const metalColor = 0x777777;
+
+  // Wheels/tracks
+  const wheelGeo = new THREE.CylinderGeometry(0.08, 0.08, 0.06, 8);
+  const wheelMat = new THREE.MeshStandardMaterial({ color: 0x222222, roughness: 0.9 });
+  const wheelPositions = [
+    [-0.22, 0.08, -0.2], [-0.22, 0.08, 0.15],
+    [0.22, 0.08, -0.2], [0.22, 0.08, 0.15],
+  ];
+  for (const [wx, wy, wz] of wheelPositions) {
+    const wheel = new THREE.Mesh(wheelGeo, wheelMat);
+    wheel.rotation.z = Math.PI / 2;
+    wheel.position.set(wx, wy, wz);
+    group.add(wheel);
+  }
+
+  // Main body / chassis
+  const bodyGeo = new THREE.BoxGeometry(0.45, 0.18, 0.5);
+  const bodyMat = new THREE.MeshStandardMaterial({ color: bodyColor, roughness: 0.7 });
+  const body = new THREE.Mesh(bodyGeo, bodyMat);
+  body.position.set(0, 0.2, 0);
+  group.add(body);
+
+  // Cabin
+  const cabinGeo = new THREE.BoxGeometry(0.35, 0.18, 0.2);
+  const cabinMat = new THREE.MeshStandardMaterial({ color: darkYellow, roughness: 0.6 });
+  const cabin = new THREE.Mesh(cabinGeo, cabinMat);
+  cabin.position.set(0, 0.35, 0.1);
+  group.add(cabin);
+
+  // Cabin window
+  const windowGeo = new THREE.PlaneGeometry(0.25, 0.1);
+  const windowMat = new THREE.MeshStandardMaterial({ color: 0x88ccff, metalness: 0.5, roughness: 0.2 });
+  const window1 = new THREE.Mesh(windowGeo, windowMat);
+  window1.position.set(0, 0.38, -0.001);
+  window1.rotation.y = Math.PI;
+  cabin.add(window1);
+
+  // Scoop/bucket arm (hydraulic arm in front)
+  const armGeo = new THREE.BoxGeometry(0.06, 0.06, 0.3);
+  const armMat = new THREE.MeshStandardMaterial({ color: metalColor, metalness: 0.4 });
+  const leftArm = new THREE.Mesh(armGeo, armMat);
+  leftArm.position.set(-0.15, 0.22, -0.35);
+  leftArm.rotation.x = 0.3;
+  group.add(leftArm);
+  const rightArm = new THREE.Mesh(armGeo, armMat);
+  rightArm.position.set(0.15, 0.22, -0.35);
+  rightArm.rotation.x = 0.3;
+  group.add(rightArm);
+
+  // Scoop bucket
+  const bucketGeo = new THREE.BoxGeometry(0.38, 0.1, 0.18);
+  const bucketMat = new THREE.MeshStandardMaterial({ color: metalColor, roughness: 0.8 });
+  const bucket = new THREE.Mesh(bucketGeo, bucketMat);
+  bucket.position.set(0, 0.12, -0.48);
+  group.add(bucket);
+
+  // Bucket teeth (small triangles at the edge)
+  const toothGeo = new THREE.ConeGeometry(0.02, 0.06, 4);
+  const toothMat = new THREE.MeshStandardMaterial({ color: 0x999999, metalness: 0.5 });
+  for (let i = -2; i <= 2; i++) {
+    const tooth = new THREE.Mesh(toothGeo, toothMat);
+    tooth.position.set(i * 0.07, 0.06, -0.55);
+    tooth.rotation.x = Math.PI;
+    group.add(tooth);
+  }
+
+  // Cargo bed at the back
+  const bedGeo = new THREE.BoxGeometry(0.4, 0.04, 0.2);
+  const bedMat = new THREE.MeshStandardMaterial({ color: metalColor, roughness: 0.9 });
+  const bed = new THREE.Mesh(bedGeo, bedMat);
+  bed.position.set(0, 0.25, 0.25);
+  group.add(bed);
+
+  // Bed walls
+  const wallGeo = new THREE.BoxGeometry(0.4, 0.1, 0.02);
+  const backWall = new THREE.Mesh(wallGeo, bedMat);
+  backWall.position.set(0, 0.3, 0.35);
+  group.add(backWall);
+
+  const sideWallGeo = new THREE.BoxGeometry(0.02, 0.1, 0.2);
+  const leftWall = new THREE.Mesh(sideWallGeo, bedMat);
+  leftWall.position.set(-0.2, 0.3, 0.25);
+  group.add(leftWall);
+  const rightWall = new THREE.Mesh(sideWallGeo, bedMat);
+  rightWall.position.set(0.2, 0.3, 0.25);
+  group.add(rightWall);
+
+  // Team color ring
+  const ringGeo = new THREE.RingGeometry(0.28, 0.35, 16);
+  const ringMat = new THREE.MeshBasicMaterial({ color: teamColor, side: THREE.DoubleSide, transparent: true, opacity: 0.7 });
+  const ring = new THREE.Mesh(ringGeo, ringMat);
+  ring.rotation.x = -Math.PI / 2;
+  ring.position.y = 0.01;
+  group.add(ring);
+
+  return group;
+}
+
+function createBaseModel(teamColor: number): THREE.Group {
+  const group = new THREE.Group();
+  const wallColor = 0xaaaaaa;
+  const roofColor = new THREE.Color(teamColor).multiplyScalar(0.8).getHex();
+
+  // Foundation/platform
+  const foundGeo = new THREE.BoxGeometry(1.8, 0.08, 1.8);
+  const foundMat = new THREE.MeshStandardMaterial({ color: 0x666666, roughness: 0.9 });
+  const foundation = new THREE.Mesh(foundGeo, foundMat);
+  foundation.position.y = 0.04;
+  group.add(foundation);
+
+  // Main building walls
+  const wallGeo = new THREE.BoxGeometry(1.5, 0.7, 1.5);
+  const wallMat = new THREE.MeshStandardMaterial({ color: wallColor, roughness: 0.8 });
+  const walls = new THREE.Mesh(wallGeo, wallMat);
+  walls.position.y = 0.43;
+  group.add(walls);
+
+  // Roof (pyramid)
+  const roofGeo = new THREE.ConeGeometry(1.15, 0.5, 4);
+  const roofMat = new THREE.MeshStandardMaterial({ color: roofColor, roughness: 0.6 });
+  const roof = new THREE.Mesh(roofGeo, roofMat);
+  roof.position.y = 1.03;
+  roof.rotation.y = Math.PI / 4;
+  group.add(roof);
+
+  // Front door
+  const doorGeo = new THREE.BoxGeometry(0.25, 0.35, 0.04);
+  const doorMat = new THREE.MeshStandardMaterial({ color: 0x5c3d2e });
+  const door = new THREE.Mesh(doorGeo, doorMat);
+  door.position.set(0, 0.26, -0.76);
+  group.add(door);
+
+  // Windows (2 on front, 1 on each side)
+  const winGeo = new THREE.BoxGeometry(0.15, 0.15, 0.04);
+  const winMat = new THREE.MeshStandardMaterial({ color: 0x88ccff, emissive: 0x224466, emissiveIntensity: 0.3 });
+  const win1 = new THREE.Mesh(winGeo, winMat);
+  win1.position.set(-0.35, 0.55, -0.76);
+  group.add(win1);
+  const win2 = new THREE.Mesh(winGeo, winMat);
+  win2.position.set(0.35, 0.55, -0.76);
+  group.add(win2);
+
+  // Side windows
+  const sideWinGeo = new THREE.BoxGeometry(0.04, 0.15, 0.15);
+  const swin1 = new THREE.Mesh(sideWinGeo, winMat);
+  swin1.position.set(-0.76, 0.55, 0);
+  group.add(swin1);
+  const swin2 = new THREE.Mesh(sideWinGeo, winMat);
+  swin2.position.set(0.76, 0.55, 0);
+  group.add(swin2);
+
+  // Flag pole
+  const poleGeo = new THREE.CylinderGeometry(0.015, 0.015, 0.6, 4);
+  const poleMat = new THREE.MeshStandardMaterial({ color: 0x888888, metalness: 0.5 });
+  const pole = new THREE.Mesh(poleGeo, poleMat);
+  pole.position.set(0, 1.55, 0);
+  group.add(pole);
+
+  // Flag
+  const flagGeo = new THREE.PlaneGeometry(0.25, 0.15);
+  const flagMat = new THREE.MeshBasicMaterial({ color: teamColor, side: THREE.DoubleSide });
+  const flag = new THREE.Mesh(flagGeo, flagMat);
+  flag.position.set(0.13, 1.75, 0);
+  group.add(flag);
+
+  // Team color stripe on building
+  const stripeGeo = new THREE.BoxGeometry(1.52, 0.06, 1.52);
+  const stripeMat = new THREE.MeshStandardMaterial({ color: teamColor });
+  const stripe = new THREE.Mesh(stripeGeo, stripeMat);
+  stripe.position.y = 0.75;
+  group.add(stripe);
+
+  return group;
+}
+
+function createBarracksModel(teamColor: number): THREE.Group {
+  const group = new THREE.Group();
+  const wallColor = 0x7a6b5a;
+  const roofColor = 0x4a5a3a;
+
+  // Foundation
+  const foundGeo = new THREE.BoxGeometry(1.4, 0.06, 1.4);
+  const foundMat = new THREE.MeshStandardMaterial({ color: 0x555555 });
+  const foundation = new THREE.Mesh(foundGeo, foundMat);
+  foundation.position.y = 0.03;
+  group.add(foundation);
+
+  // Main walls (military look)
+  const wallGeo = new THREE.BoxGeometry(1.2, 0.5, 1.2);
+  const wallMat = new THREE.MeshStandardMaterial({ color: wallColor, roughness: 0.9 });
+  const walls = new THREE.Mesh(wallGeo, wallMat);
+  walls.position.y = 0.31;
+  group.add(walls);
+
+  // Flat sloped roof
+  const roofGeo = new THREE.BoxGeometry(1.3, 0.06, 1.3);
+  const roofMat = new THREE.MeshStandardMaterial({ color: roofColor });
+  const roof = new THREE.Mesh(roofGeo, roofMat);
+  roof.position.y = 0.58;
+  group.add(roof);
+
+  // Roof ridge (slight peak)
+  const ridgeGeo = new THREE.BoxGeometry(0.2, 0.08, 1.3);
+  const ridge = new THREE.Mesh(ridgeGeo, roofMat);
+  ridge.position.y = 0.63;
+  group.add(ridge);
+
+  // Double door (wide entrance)
+  const doorGeo = new THREE.BoxGeometry(0.35, 0.35, 0.04);
+  const doorMat = new THREE.MeshStandardMaterial({ color: 0x3d2e1e });
+  const door = new THREE.Mesh(doorGeo, doorMat);
+  door.position.set(0, 0.24, -0.61);
+  group.add(door);
+
+  // Sandbags in front
+  const bagGeo = new THREE.CylinderGeometry(0.06, 0.07, 0.15, 6);
+  const bagMat = new THREE.MeshStandardMaterial({ color: 0x9e8e6e, roughness: 1.0 });
+  for (let i = -2; i <= 2; i++) {
+    const bag = new THREE.Mesh(bagGeo, bagMat);
+    bag.rotation.z = Math.PI / 2;
+    bag.position.set(i * 0.15, 0.07, -0.75);
+    group.add(bag);
+  }
+  // Second row
+  for (let i = -1; i <= 1; i++) {
+    const bag = new THREE.Mesh(bagGeo, bagMat);
+    bag.rotation.z = Math.PI / 2;
+    bag.position.set(i * 0.15, 0.18, -0.75);
+    group.add(bag);
+  }
+
+  // Small windows
+  const winGeo = new THREE.BoxGeometry(0.12, 0.08, 0.04);
+  const winMat = new THREE.MeshStandardMaterial({ color: 0x88ccff, emissive: 0x224466, emissiveIntensity: 0.2 });
+  for (const x of [-0.35, 0.35]) {
+    const w = new THREE.Mesh(winGeo, winMat);
+    w.position.set(x, 0.45, -0.61);
+    group.add(w);
+  }
+
+  // Team color stripe
+  const stripeGeo = new THREE.BoxGeometry(1.22, 0.04, 1.22);
+  const stripeMat = new THREE.MeshStandardMaterial({ color: teamColor });
+  const stripe = new THREE.Mesh(stripeGeo, stripeMat);
+  stripe.position.y = 0.55;
+  group.add(stripe);
+
+  return group;
+}
+
+function createFactoryModel(teamColor: number): THREE.Group {
+  const group = new THREE.Group();
+  const wallColor = 0x6a6a72;
+  const metalColor = 0x888888;
+
+  // Foundation
+  const foundGeo = new THREE.BoxGeometry(1.6, 0.06, 1.6);
+  const foundMat = new THREE.MeshStandardMaterial({ color: 0x555555 });
+  const foundation = new THREE.Mesh(foundGeo, foundMat);
+  foundation.position.y = 0.03;
+  group.add(foundation);
+
+  // Main industrial building
+  const wallGeo = new THREE.BoxGeometry(1.4, 0.6, 1.4);
+  const wallMat = new THREE.MeshStandardMaterial({ color: wallColor, roughness: 0.8 });
+  const walls = new THREE.Mesh(wallGeo, wallMat);
+  walls.position.y = 0.36;
+  group.add(walls);
+
+  // Corrugated roof (segmented)
+  const roofGeo = new THREE.CylinderGeometry(0.75, 0.75, 1.45, 8, 1, false, 0, Math.PI);
+  const roofMat = new THREE.MeshStandardMaterial({ color: metalColor, roughness: 0.7, metalness: 0.3 });
+  const roof = new THREE.Mesh(roofGeo, roofMat);
+  roof.rotation.z = Math.PI / 2;
+  roof.rotation.y = Math.PI / 2;
+  roof.position.y = 0.66;
+  group.add(roof);
+
+  // Large garage door
+  const garageDoorGeo = new THREE.BoxGeometry(0.6, 0.45, 0.04);
+  const garageDoorMat = new THREE.MeshStandardMaterial({ color: 0x4a4a4a });
+  const garageDoor = new THREE.Mesh(garageDoorGeo, garageDoorMat);
+  garageDoor.position.set(0, 0.29, -0.71);
+  group.add(garageDoor);
+
+  // Door lines (horizontal grooves)
+  const lineGeo = new THREE.BoxGeometry(0.58, 0.01, 0.01);
+  const lineMat = new THREE.MeshStandardMaterial({ color: 0x333333 });
+  for (let i = 0; i < 4; i++) {
+    const line = new THREE.Mesh(lineGeo, lineMat);
+    line.position.set(0, 0.14 + i * 0.1, -0.73);
+    group.add(line);
+  }
+
+  // Chimney / smokestack
+  const chimneyGeo = new THREE.CylinderGeometry(0.08, 0.1, 0.5, 8);
+  const chimneyMat = new THREE.MeshStandardMaterial({ color: 0x555555, roughness: 0.9 });
+  const chimney = new THREE.Mesh(chimneyGeo, chimneyMat);
+  chimney.position.set(0.45, 0.95, 0.35);
+  group.add(chimney);
+
+  // Chimney cap
+  const capGeo = new THREE.CylinderGeometry(0.1, 0.08, 0.04, 8);
+  const cap = new THREE.Mesh(capGeo, chimneyMat);
+  cap.position.set(0.45, 1.22, 0.35);
+  group.add(cap);
+
+  // Second smaller chimney
+  const chimney2 = new THREE.Mesh(chimneyGeo, chimneyMat);
+  chimney2.position.set(0.25, 0.85, 0.35);
+  chimney2.scale.set(0.7, 0.7, 0.7);
+  group.add(chimney2);
+
+  // Pipes on side
+  const pipeGeo = new THREE.CylinderGeometry(0.03, 0.03, 0.8, 6);
+  const pipeMat = new THREE.MeshStandardMaterial({ color: 0x996633, metalness: 0.3 });
+  const pipe1 = new THREE.Mesh(pipeGeo, pipeMat);
+  pipe1.position.set(0.72, 0.4, 0);
+  group.add(pipe1);
+  const pipe2 = new THREE.Mesh(pipeGeo, pipeMat);
+  pipe2.position.set(0.72, 0.4, 0.3);
+  group.add(pipe2);
+
+  // Team color stripe
+  const stripeGeo = new THREE.BoxGeometry(1.42, 0.05, 1.42);
+  const stripeMat = new THREE.MeshStandardMaterial({ color: teamColor });
+  const stripe = new THREE.Mesh(stripeGeo, stripeMat);
+  stripe.position.y = 0.64;
+  group.add(stripe);
+
+  return group;
+}
+
+function createResourceModel(): THREE.Group {
+  const group = new THREE.Group();
+
+  // Crystal cluster - multiple angled crystals
+  const crystalColor = 0xf1c40f;
+  const crystalEmissive = 0xf39c12;
+  
+  const createCrystal = (x: number, z: number, height: number, radius: number, tilt: number, rotY: number) => {
+    const geo = new THREE.ConeGeometry(radius, height, 5);
+    const mat = new THREE.MeshStandardMaterial({
+      color: crystalColor,
+      emissive: crystalEmissive,
+      emissiveIntensity: 0.3,
+      roughness: 0.3,
+      metalness: 0.2,
+    });
+    const crystal = new THREE.Mesh(geo, mat);
+    crystal.position.set(x, height / 2, z);
+    crystal.rotation.x = tilt;
+    crystal.rotation.y = rotY;
+    return crystal;
+  };
+
+  // Main tall crystal
+  group.add(createCrystal(0, 0, 0.45, 0.12, 0, 0));
+  // Surrounding smaller crystals
+  group.add(createCrystal(0.15, 0.08, 0.3, 0.08, 0.2, 0.5));
+  group.add(createCrystal(-0.12, 0.1, 0.28, 0.07, -0.15, 1.2));
+  group.add(createCrystal(0.05, -0.15, 0.25, 0.06, 0.1, 2.1));
+  group.add(createCrystal(-0.1, -0.08, 0.2, 0.06, -0.2, 3.0));
+
+  // Rock base
+  const rockGeo = new THREE.DodecahedronGeometry(0.18, 0);
+  const rockMat = new THREE.MeshStandardMaterial({ color: 0x7a6b5a, roughness: 1.0 });
+  const rock = new THREE.Mesh(rockGeo, rockMat);
+  rock.position.y = 0.05;
+  rock.scale.set(1, 0.5, 1);
+  group.add(rock);
+
+  // Glow ring on ground
+  const glowGeo = new THREE.RingGeometry(0.2, 0.3, 16);
+  const glowMat = new THREE.MeshBasicMaterial({
+    color: 0xf1c40f,
+    transparent: true,
+    opacity: 0.3,
+    side: THREE.DoubleSide,
+  });
+  const glow = new THREE.Mesh(glowGeo, glowMat);
+  glow.rotation.x = -Math.PI / 2;
+  glow.position.y = 0.01;
+  group.add(glow);
+
+  return group;
+}
+
+
+// ============================================
+// Renderer Class
+// ============================================
+
+export class Renderer {
+  private scene: THREE.Scene;
+  private camera: THREE.OrthographicCamera;
+  private renderer: THREE.WebGLRenderer;
+  
+  private entities = new Map<EntityId, RenderEntity>();
+  private buildingsData = new Map<EntityId, RenderBuilding>();
+  private resourcesData = new Map<EntityId, RenderResource>();
+  private fogTiles = new Map<string, THREE.Mesh>();
+  private discoveredTiles = new Set<string>();
+  
+  private gridHelper: THREE.GridHelper | null = null;
+  private selectionBox: THREE.Mesh | null = null;
+  
+  private mapSize = { width: 40, height: 30 };
+  private myPlayerId: PlayerId = '';
+  
+  // Camera panning
+  private cameraTarget = { x: 20, z: 15 };
+  private mouseScreenPos = { x: 0.5, y: 0.5 };
+  private panSpeed = 20;
+  private edgeThreshold = 0.15;
+  
+  // Materials for fog of war
+  private fogMaterialUnexplored!: THREE.MeshBasicMaterial;
+  private fogMaterialExplored!: THREE.MeshBasicMaterial;
+  
+  constructor(private container: HTMLElement) {
+    // Scene
+    this.scene = new THREE.Scene();
+    this.scene.background = new THREE.Color(0x1a1a2e);
+    
+    // Camera (orthographic for top-down view)
+    const aspect = window.innerWidth / window.innerHeight;
+    const viewSize = 10;
+    this.camera = new THREE.OrthographicCamera(
+      -viewSize * aspect, viewSize * aspect,
+      viewSize, -viewSize,
+      0.1, 1000
+    );
+    this.camera.position.set(20, 50, 20);
+    this.camera.lookAt(20, 0, 15);
+    
+    // Renderer
+    this.renderer = new THREE.WebGLRenderer({ antialias: true });
+    this.renderer.setSize(window.innerWidth, window.innerHeight);
+    this.renderer.setPixelRatio(window.devicePixelRatio);
+    this.renderer.shadowMap.enabled = true;
+    container.appendChild(this.renderer.domElement);
+    
+    // Lights - improved for better model visibility
+    const ambientLight = new THREE.AmbientLight(0xffffff, 0.5);
+    this.scene.add(ambientLight);
+    
+    const directionalLight = new THREE.DirectionalLight(0xffffff, 0.9);
+    directionalLight.position.set(15, 30, 10);
+    directionalLight.castShadow = true;
+    this.scene.add(directionalLight);
+
+    // Secondary fill light from opposite side
+    const fillLight = new THREE.DirectionalLight(0x8888cc, 0.3);
+    fillLight.position.set(-10, 20, -10);
+    this.scene.add(fillLight);
+    
+    // Create fog materials
+    this.fogMaterialUnexplored = new THREE.MeshBasicMaterial({
+      color: 0x000000,
+      transparent: true,
+      opacity: 1.0,
+    });
+    this.fogMaterialExplored = new THREE.MeshBasicMaterial({
+      color: 0x000000,
+      transparent: true,
+      opacity: 0.6,
+    });
+    
+    // Grid
+    this.createGrid();
+    
+    // Create fog of war layer
+    this.createFogOfWar();
+    
+    // Selection indicator
+    this.createSelectionBox();
+    
+    // Handle resize
+    window.addEventListener('resize', () => this.onResize());
+    
+    // Track mouse position for edge panning
+    window.addEventListener('mousemove', (e) => {
+      this.mouseScreenPos.x = e.clientX / window.innerWidth;
+      this.mouseScreenPos.y = e.clientY / window.innerHeight;
+    });
+  }
+
+  private createGrid(): void {
+    // Ground plane - more natural terrain color
+    const groundGeometry = new THREE.PlaneGeometry(this.mapSize.width, this.mapSize.height);
+    const groundMaterial = new THREE.MeshStandardMaterial({ 
+      color: 0x3a4a2a,
+      roughness: 0.95,
+    });
+    const ground = new THREE.Mesh(groundGeometry, groundMaterial);
+    ground.rotation.x = -Math.PI / 2;
+    ground.position.set(this.mapSize.width / 2, -0.01, this.mapSize.height / 2);
+    ground.receiveShadow = true;
+    this.scene.add(ground);
+    
+    // Grid lines (subtle)
+    const gridGeometry = new THREE.BufferGeometry();
+    const gridVertices: number[] = [];
+    
+    for (let x = 0; x <= this.mapSize.width; x++) {
+      gridVertices.push(x, 0, 0, x, 0, this.mapSize.height);
+    }
+    for (let y = 0; y <= this.mapSize.height; y++) {
+      gridVertices.push(0, 0, y, this.mapSize.width, 0, y);
+    }
+    
+    gridGeometry.setAttribute('position', new THREE.Float32BufferAttribute(gridVertices, 3));
+    const gridMaterial = new THREE.LineBasicMaterial({ color: 0x4a5a3a, transparent: true, opacity: 0.25 });
+    const gridLines = new THREE.LineSegments(gridGeometry, gridMaterial);
+    this.scene.add(gridLines);
+  }
+
+  private createSelectionBox(): void {
+    const geometry = new THREE.BoxGeometry(TILE_SIZE * 1.1, 0.1, TILE_SIZE * 1.1);
+    const material = new THREE.MeshBasicMaterial({ 
+      color: 0x00ff00, 
+      transparent: true, 
+      opacity: 0.5 
+    });
+    this.selectionBox = new THREE.Mesh(geometry, material);
+    this.selectionBox.visible = false;
+    this.scene.add(this.selectionBox);
+  }
+
+  private createFogOfWar(): void {
+    const fogGeometry = new THREE.PlaneGeometry(TILE_SIZE, TILE_SIZE);
+    
+    for (let x = 0; x < this.mapSize.width; x++) {
+      for (let y = 0; y < this.mapSize.height; y++) {
+        const fogTile = new THREE.Mesh(fogGeometry, this.fogMaterialUnexplored);
+        fogTile.rotation.x = -Math.PI / 2;
+        fogTile.position.set(x + 0.5, 0.02, y + 0.5);
+        
+        const key = `${x},${y}`;
+        this.fogTiles.set(key, fogTile);
+        this.scene.add(fogTile);
+      }
+    }
+  }
+
+  setMapSize(width: number, height: number): void {
+    this.mapSize = { width, height };
+  }
+
+  setPlayerId(playerId: PlayerId): void {
+    this.myPlayerId = playerId;
+  }
+
+  private getTeamColor(ownerId: PlayerId): number {
+    return ownerId === this.myPlayerId ? 0x2196F3 : 0xf44336;
+  }
+
+  updateUnits(units: UnitState[]): void {
+    const currentIds = new Set(units.map(u => u.id));
+    
+    // Remove entities that no longer exist
+    for (const [id, entity] of this.entities) {
+      if (!currentIds.has(id)) {
+        this.scene.remove(entity.group);
+        this.entities.delete(id);
+      }
+    }
+    
+    // Update or create entities
+    for (const unit of units) {
+      let entity = this.entities.get(unit.id);
+      
+      let speed: number;
+      switch (unit.type) {
+        case 'soldier': speed = GAME_CONSTANTS.SOLDIER.speed; break;
+        case 'tank': speed = GAME_CONSTANTS.TANK.speed; break;
+        case 'harvester': speed = GAME_CONSTANTS.HARVESTER.speed; break;
+        default: speed = 1;
+      }
+      
+      if (!entity) {
+        const teamColor = this.getTeamColor(unit.ownerId);
+        let group: THREE.Group;
+        
+        switch (unit.type) {
+          case 'soldier':
+            group = createSoldierModel(teamColor);
+            break;
+          case 'tank':
+            group = createTankModel(teamColor);
+            break;
+          case 'harvester':
+            group = createHarvesterModel(teamColor);
+            break;
+          default:
+            group = createSoldierModel(teamColor);
+        }
+        
+        group.position.set(
+          unit.tile.x + 0.5,
+          0,
+          unit.tile.y + 0.5
+        );
+        
+        this.scene.add(group);
+        
+        entity = {
+          group,
+          serverTile: { ...unit.tile },
+          serverTargetTile: unit.targetTile ? { ...unit.targetTile } : undefined,
+          serverMoveProgress: unit.moveProgress,
+          displayX: unit.tile.x + 0.5,
+          displayY: unit.tile.y + 0.5,
+          currentAngle: 0,
+          targetAngle: 0,
+          speed,
+          ownerId: unit.ownerId,
+          type: unit.type,
+        };
+        this.entities.set(unit.id, entity);
+      } else {
+        // Update server state
+        entity.serverTile = { ...unit.tile };
+        entity.serverTargetTile = unit.targetTile ? { ...unit.targetTile } : undefined;
+        entity.serverMoveProgress = unit.moveProgress;
+        entity.speed = speed;
+      }
+    }
+  }
+
+  updateBuildings(buildings: BuildingState[]): void {
+    const currentIds = new Set(buildings.map(b => b.id));
+    
+    // Remove buildings that no longer exist
+    for (const [id, buildingData] of this.buildingsData) {
+      if (!currentIds.has(id)) {
+        this.scene.remove(buildingData.group);
+        this.buildingsData.delete(id);
+      }
+    }
+    
+    // Update or create buildings
+    for (const building of buildings) {
+      if (!this.buildingsData.has(building.id)) {
+        const teamColor = this.getTeamColor(building.ownerId);
+        let group: THREE.Group;
+        
+        switch (building.type) {
+          case 'base':
+            group = createBaseModel(teamColor);
+            break;
+          case 'barracks':
+            group = createBarracksModel(teamColor);
+            break;
+          case 'factory':
+            group = createFactoryModel(teamColor);
+            break;
+          default:
+            group = createBaseModel(teamColor);
+        }
+        
+        group.position.set(
+          building.tile.x + 0.5,
+          0,
+          building.tile.y + 0.5
+        );
+        
+        this.scene.add(group);
+        this.buildingsData.set(building.id, {
+          group,
+          tile: { ...building.tile },
+          ownerId: building.ownerId,
+          type: building.type,
+        });
+      }
+    }
+  }
+
+  updateResources(resources: ResourceState[]): void {
+    const currentIds = new Set(resources.map(r => r.id));
+    
+    // Remove resources that no longer exist
+    for (const [id, resourceData] of this.resourcesData) {
+      if (!currentIds.has(id)) {
+        this.scene.remove(resourceData.group);
+        this.resourcesData.delete(id);
+      }
+    }
+    
+    // Create new resources
+    for (const resource of resources) {
+      if (!this.resourcesData.has(resource.id)) {
+        const group = createResourceModel();
+        
+        group.position.set(
+          resource.tile.x + 0.5,
+          0,
+          resource.tile.y + 0.5
+        );
+        
+        this.scene.add(group);
+        this.resourcesData.set(resource.id, {
+          group,
+          tile: { ...resource.tile },
+        });
+      }
+    }
+  }
+
+  updateVisibility(visibility: Record<string, TileVisibility>): void {
+    for (const [key, fogTile] of this.fogTiles) {
+      const tileVisibility = visibility[key];
+      
+      if (tileVisibility?.visible) {
+        fogTile.visible = false;
+        this.discoveredTiles.add(key);
+      } else if (this.discoveredTiles.has(key)) {
+        fogTile.visible = true;
+        fogTile.material = this.fogMaterialExplored;
+      } else {
+        fogTile.visible = true;
+        fogTile.material = this.fogMaterialUnexplored;
+      }
+    }
+  }
+
+  showSelectionAt(gridPos: GridPos): void {
+    if (this.selectionBox) {
+      this.selectionBox.position.set(gridPos.x + 0.5, 0.05, gridPos.y + 0.5);
+      this.selectionBox.visible = true;
+    }
+  }
+
+  hideSelection(): void {
+    if (this.selectionBox) {
+      this.selectionBox.visible = false;
+    }
+  }
+
+  // Camera edge panning - direct world X/Z mapping
+  private updateCameraPanning(deltaTime: number): void {
+    let panX = 0;
+    let panZ = 0;
+    
+    const mx = this.mouseScreenPos.x;
+    const my = this.mouseScreenPos.y;
+    const threshold = this.edgeThreshold;
+    
+    if (mx < threshold) {
+      panX = -(1 - mx / threshold);
+    } else if (mx > 1 - threshold) {
+      panX = (mx - (1 - threshold)) / threshold;
+    }
+    
+    if (my < threshold) {
+      panZ = -(1 - my / threshold);
+    } else if (my > 1 - threshold) {
+      panZ = (my - (1 - threshold)) / threshold;
+    }
+    
+    if (panX === 0 && panZ === 0) return;
+    
+    const speed = this.panSpeed * deltaTime;
+    this.cameraTarget.x += panX * speed;
+    this.cameraTarget.z += panZ * speed;
+    
+    // Clamp to map bounds (center if viewport is larger than map)
+    const aspect = window.innerWidth / window.innerHeight;
+    const viewSize = 10;
+    const halfWidth = viewSize * aspect;
+    const halfHeight = viewSize;
+    
+    const minX = halfWidth;
+    const maxX = this.mapSize.width - halfWidth;
+    const minZ = halfHeight;
+    const maxZ = this.mapSize.height - halfHeight;
+    
+    if (minX >= maxX) {
+      this.cameraTarget.x = this.mapSize.width / 2;
+    } else {
+      this.cameraTarget.x = Math.max(minX, Math.min(maxX, this.cameraTarget.x));
+    }
+    
+    if (minZ >= maxZ) {
+      this.cameraTarget.z = this.mapSize.height / 2;
+    } else {
+      this.cameraTarget.z = Math.max(minZ, Math.min(maxZ, this.cameraTarget.z));
+    }
+    
+    this.camera.position.set(this.cameraTarget.x, 50, this.cameraTarget.z + 5);
+    this.camera.lookAt(this.cameraTarget.x, 0, this.cameraTarget.z);
+  }
+
+  update(deltaTime: number): void {
+    // --- Camera edge panning ---
+    this.updateCameraPanning(deltaTime);
+    
+    // Interpolate entity positions smoothly toward server position
+    for (const entity of this.entities.values()) {
+      let serverX = entity.serverTile.x + 0.5;
+      let serverY = entity.serverTile.y + 0.5;
+      
+      if (entity.serverTargetTile && entity.serverMoveProgress > 0) {
+        const dx = Math.sign(entity.serverTargetTile.x - entity.serverTile.x);
+        const dy = Math.sign(entity.serverTargetTile.y - entity.serverTile.y);
+        
+        const isDiagonal = dx !== 0 && dy !== 0;
+        const tileCost = isDiagonal ? 1.414 : 1;
+        const normalizedProgress = Math.min(entity.serverMoveProgress / tileCost, 1);
+        
+        serverX += dx * normalizedProgress;
+        serverY += dy * normalizedProgress;
+        
+        // Calculate target angle from movement direction
+        // Model faces -Z at rotation.y=0. Three.js rotation.y is CCW from above.
+        // To face direction (worldX, worldZ) = (dx, dy): atan2(-dirX, -dirZ)
+        entity.targetAngle = Math.atan2(-dx, -dy);
+      }
+      
+      const lerpFactor = Math.min(1, deltaTime * (entity.speed * 3 + 2));
+      
+      entity.displayX += (serverX - entity.displayX) * lerpFactor;
+      entity.displayY += (serverY - entity.displayY) * lerpFactor;
+      
+      if (Math.abs(serverX - entity.displayX) < 0.01 && Math.abs(serverY - entity.displayY) < 0.01) {
+        entity.displayX = serverX;
+        entity.displayY = serverY;
+      }
+      
+      // Smoothly interpolate rotation (shortest path around the circle)
+      let angleDiff = entity.targetAngle - entity.currentAngle;
+      // Normalize to [-PI, PI]
+      while (angleDiff > Math.PI) angleDiff -= Math.PI * 2;
+      while (angleDiff < -Math.PI) angleDiff += Math.PI * 2;
+      
+      const rotLerp = Math.min(1, deltaTime * 8);
+      entity.currentAngle += angleDiff * rotLerp;
+      
+      // Update group position and rotation
+      entity.group.position.set(entity.displayX, 0, entity.displayY);
+      entity.group.rotation.y = entity.currentAngle;
+    }
+    
+    // Render
+    this.renderer.render(this.scene, this.camera);
+  }
+
+  screenToGrid(screenX: number, screenY: number): GridPos | null {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    const x = ((screenX - rect.left) / rect.width) * 2 - 1;
+    const y = -((screenY - rect.top) / rect.height) * 2 + 1;
+    
+    const raycaster = new THREE.Raycaster();
+    raycaster.setFromCamera(new THREE.Vector2(x, y), this.camera);
+    
+    const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+    const intersection = new THREE.Vector3();
+    raycaster.ray.intersectPlane(plane, intersection);
+    
+    if (intersection) {
+      const gridX = Math.floor(intersection.x);
+      const gridY = Math.floor(intersection.z);
+      
+      if (gridX >= 0 && gridX < this.mapSize.width &&
+          gridY >= 0 && gridY < this.mapSize.height) {
+        return { x: gridX, y: gridY };
+      }
+    }
+    
+    return null;
+  }
+
+  getEntityAtGrid(gridPos: GridPos): EntityId | null {
+    for (const [id, entity] of this.entities) {
+      if (entity.serverTile.x === gridPos.x && entity.serverTile.y === gridPos.y) {
+        return id;
+      }
+    }
+    return null;
+  }
+
+  getBuildingAtGrid(gridPos: GridPos): { id: EntityId; type: string; ownerId: PlayerId } | null {
+    for (const [id, building] of this.buildingsData) {
+      const size = building.type === 'base' ? 2 : building.type === 'factory' ? 1.8 : 1.5;
+      const halfSize = size / 2;
+      const bx = building.tile.x + 0.5;
+      const by = building.tile.y + 0.5;
+      
+      if (gridPos.x >= bx - halfSize && gridPos.x < bx + halfSize &&
+          gridPos.y >= by - halfSize && gridPos.y < by + halfSize) {
+        return { id, type: building.type, ownerId: building.ownerId };
+      }
+    }
+    return null;
+  }
+
+  getResourceAtGrid(gridPos: GridPos): EntityId | null {
+    for (const [id, resource] of this.resourcesData) {
+      if (resource.tile.x === gridPos.x && resource.tile.y === gridPos.y) {
+        return id;
+      }
+    }
+    return null;
+  }
+
+  private onResize(): void {
+    const aspect = window.innerWidth / window.innerHeight;
+    const viewSize = 10;
+    this.camera.left = -viewSize * aspect;
+    this.camera.right = viewSize * aspect;
+    this.camera.top = viewSize;
+    this.camera.bottom = -viewSize;
+    this.camera.updateProjectionMatrix();
+    
+    this.renderer.setSize(window.innerWidth, window.innerHeight);
+  }
+
+  getCanvas(): HTMLCanvasElement {
+    return this.renderer.domElement;
+  }
+}

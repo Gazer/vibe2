@@ -1,0 +1,610 @@
+// ============================================
+// RTS Multiplayer Game - Input Handler
+// ============================================
+
+import type { GridPos, EntityId, EntityType } from '../shared/types';
+import { GAME_CONSTANTS } from '../shared/types';
+import type { Renderer } from './renderer';
+import type { NetworkClient } from './net';
+import type { GameClient } from './game';
+
+// Building action definitions
+interface BuildingAction {
+  id: string;
+  label: string;
+  icon: string;
+  cost: number;
+  action: 'train' | 'build';
+  type: EntityType;
+}
+
+const BUILDING_ACTIONS: Record<string, BuildingAction[]> = {
+  base: [
+    { id: 'harvester', label: 'Harvester', icon: '🚜', cost: GAME_CONSTANTS.HARVESTER.cost, action: 'train', type: 'harvester' },
+    { id: 'barracks', label: 'Barracks', icon: '🏠', cost: GAME_CONSTANTS.BARRACKS.cost, action: 'build', type: 'barracks' },
+    { id: 'factory', label: 'Factory', icon: '🏭', cost: GAME_CONSTANTS.FACTORY.cost, action: 'build', type: 'factory' },
+  ],
+  barracks: [
+    { id: 'soldier', label: 'Soldier', icon: '🎖️', cost: GAME_CONSTANTS.SOLDIER.cost, action: 'train', type: 'soldier' },
+  ],
+  factory: [
+    { id: 'tank', label: 'Tank', icon: '🛡️', cost: GAME_CONSTANTS.TANK.cost, action: 'train', type: 'tank' },
+  ],
+};
+
+export class InputHandler {
+  private selectedUnitIds: Set<EntityId> = new Set();
+  private selectedBuildingId: EntityId | null = null;
+  private selectedBuildingType: string | null = null;
+  private isSelecting = false;
+  private selectionStart: { x: number; y: number } | null = null;
+  private selectionBox: HTMLDivElement | null = null;
+  
+  // Build mode
+  private buildMode: { type: EntityType; cost: number } | null = null;
+  
+  // Harvest confirmation
+  private pendingHarvest: { harvesterId: EntityId; resourceId: EntityId } | null = null;
+
+  constructor(
+    private renderer: Renderer,
+    private network: NetworkClient,
+    private game: GameClient
+  ) {
+    this.setupEventListeners();
+    this.createSelectionBoxElement();
+    this.setupHarvestDialog();
+  }
+
+  private createSelectionBoxElement(): void {
+    this.selectionBox = document.createElement('div');
+    this.selectionBox.style.cssText = `
+      position: fixed;
+      border: 2px solid #00ff00;
+      background: rgba(0, 255, 0, 0.1);
+      pointer-events: none;
+      display: none;
+      z-index: 100;
+    `;
+    document.body.appendChild(this.selectionBox);
+  }
+
+  private setupHarvestDialog(): void {
+    const confirmBtn = document.getElementById('harvest-confirm-yes');
+    const cancelBtn = document.getElementById('harvest-confirm-no');
+    
+    confirmBtn?.addEventListener('click', () => {
+      if (this.pendingHarvest) {
+        this.network.harvestResource(this.pendingHarvest.harvesterId, this.pendingHarvest.resourceId);
+        console.log(`🚜 Harvester ${this.pendingHarvest.harvesterId} sent to resource ${this.pendingHarvest.resourceId}`);
+      }
+      this.hideHarvestDialog();
+    });
+    
+    cancelBtn?.addEventListener('click', () => {
+      this.hideHarvestDialog();
+    });
+  }
+
+  private showHarvestDialog(harvesterId: EntityId, resourceId: EntityId): void {
+    this.pendingHarvest = { harvesterId, resourceId };
+    const dialog = document.getElementById('harvest-confirm-dialog');
+    if (dialog) {
+      dialog.classList.add('visible');
+    }
+  }
+
+  private hideHarvestDialog(): void {
+    this.pendingHarvest = null;
+    const dialog = document.getElementById('harvest-confirm-dialog');
+    if (dialog) {
+      dialog.classList.remove('visible');
+    }
+  }
+
+  private setupEventListeners(): void {
+    const canvas = this.renderer.getCanvas();
+
+    // Mouse down - start selection or single click
+    canvas.addEventListener('mousedown', (e) => {
+      if (e.button === 0) { // Left click
+        this.selectionStart = { x: e.clientX, y: e.clientY };
+        this.isSelecting = true;
+      }
+    });
+
+    // Mouse move - drag selection
+    canvas.addEventListener('mousemove', (e) => {
+      const gridPos = this.renderer.screenToGrid(e.clientX, e.clientY);
+      
+      if (gridPos) {
+        this.renderer.showSelectionAt(gridPos);
+      } else {
+        this.renderer.hideSelection();
+      }
+
+      // Selection box drag
+      if (this.isSelecting && this.selectionStart && this.selectionBox) {
+        const dx = Math.abs(e.clientX - this.selectionStart.x);
+        const dy = Math.abs(e.clientY - this.selectionStart.y);
+        
+        if (dx > 5 || dy > 5) {
+          this.selectionBox.style.display = 'block';
+          this.selectionBox.style.left = Math.min(e.clientX, this.selectionStart.x) + 'px';
+          this.selectionBox.style.top = Math.min(e.clientY, this.selectionStart.y) + 'px';
+          this.selectionBox.style.width = dx + 'px';
+          this.selectionBox.style.height = dy + 'px';
+        }
+      }
+    });
+
+    // Mouse up - end selection or execute command
+    canvas.addEventListener('mouseup', (e) => {
+      if (e.button === 0 && this.isSelecting) { // Left click release
+        this.isSelecting = false;
+        
+        if (this.selectionBox) {
+          this.selectionBox.style.display = 'none';
+        }
+
+        const gridPos = this.renderer.screenToGrid(e.clientX, e.clientY);
+        
+        if (gridPos && this.selectionStart) {
+          const dx = Math.abs(e.clientX - this.selectionStart.x);
+          const dy = Math.abs(e.clientY - this.selectionStart.y);
+          
+          if (dx < 5 && dy < 5) {
+            // Check if in build mode
+            if (this.buildMode) {
+              this.handleBuildPlacement(gridPos);
+            } else {
+              // Single click - select or move
+              this.handleSingleClick(gridPos, e.shiftKey);
+            }
+          } else {
+            // Drag selection - select units in box
+            this.handleDragSelection(
+              this.selectionStart.x,
+              this.selectionStart.y,
+              e.clientX,
+              e.clientY
+            );
+          }
+        }
+        
+        this.selectionStart = null;
+      }
+    });
+
+    // Right click - move/attack command or harvest
+    canvas.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      
+      const gridPos = this.renderer.screenToGrid(e.clientX, e.clientY);
+      if (gridPos && this.selectedUnitIds.size > 0) {
+        // Check if we have a harvester selected and clicked on a resource
+        const resourceId = this.renderer.getResourceAtGrid(gridPos);
+        
+        if (resourceId) {
+          // Find if any selected unit is a harvester
+          const selectedUnits = Array.from(this.selectedUnitIds);
+          for (const unitId of selectedUnits) {
+            const unit = this.game.getUnit(unitId);
+            if (unit && unit.type === 'harvester') {
+              // Show confirmation dialog
+              this.showHarvestDialog(unitId, resourceId);
+              return;
+            }
+          }
+        }
+        
+        // Regular move command
+        this.handleMoveCommand(gridPos);
+      }
+    });
+
+    // Keyboard shortcuts
+    document.addEventListener('keydown', (e) => {
+      this.handleKeyPress(e);
+    });
+  }
+
+  private handleSingleClick(gridPos: GridPos, addToSelection: boolean): void {
+    // First, check if clicking on own building
+    const building = this.renderer.getBuildingAtGrid(gridPos);
+    
+    if (building && building.ownerId === this.game.getPlayerId()) {
+      // Select building
+      this.selectedUnitIds.clear();
+      this.selectedBuildingId = building.id;
+      this.selectedBuildingType = building.type;
+      this.showBuildingPanel(building.type, building.id);
+      this.updateSelectionUI();
+      return;
+    }
+    
+    // Hide building panel if clicking elsewhere
+    this.hideBuildingPanel();
+    this.selectedBuildingId = null;
+    this.selectedBuildingType = null;
+    
+    // Check if clicking on own unit
+    const entityId = this.renderer.getEntityAtGrid(gridPos);
+    
+    if (entityId && this.game.isOwnUnit(entityId)) {
+      if (addToSelection) {
+        // Toggle selection
+        if (this.selectedUnitIds.has(entityId)) {
+          this.selectedUnitIds.delete(entityId);
+        } else {
+          this.selectedUnitIds.add(entityId);
+        }
+      } else {
+        // Replace selection
+        this.selectedUnitIds.clear();
+        this.selectedUnitIds.add(entityId);
+      }
+      this.updateSelectionUI();
+    } else if (!addToSelection) {
+      // Click on empty space - clear selection
+      this.selectedUnitIds.clear();
+      this.updateSelectionUI();
+    }
+  }
+
+  private showBuildingPanel(buildingType: string, buildingId: EntityId): void {
+    const panel = document.getElementById('building-panel');
+    const title = document.getElementById('building-panel-title');
+    const actionsContainer = document.getElementById('building-actions');
+    
+    if (!panel || !title || !actionsContainer) return;
+    
+    const actions = BUILDING_ACTIONS[buildingType] || [];
+    
+    // Set title
+    const typeNames: Record<string, string> = {
+      base: '🏰 Base Principal',
+      barracks: '🏠 Barracas',
+      factory: '🏭 Fábrica',
+    };
+    title.textContent = typeNames[buildingType] || buildingType;
+    
+    // Clear and populate actions
+    actionsContainer.innerHTML = '';
+    
+    for (const action of actions) {
+      const btn = document.createElement('button');
+      btn.className = 'action-btn';
+      btn.disabled = this.game.getMoney() < action.cost;
+      btn.innerHTML = `
+        <span class="icon">${action.icon}</span>
+        <span class="label">${action.label}</span>
+        <span class="cost">💰 ${action.cost}</span>
+      `;
+      
+      btn.addEventListener('click', () => {
+        this.handleBuildingAction(action, buildingId);
+      });
+      
+      actionsContainer.appendChild(btn);
+    }
+    
+    panel.classList.add('visible');
+  }
+
+  private hideBuildingPanel(): void {
+    const panel = document.getElementById('building-panel');
+    if (panel) {
+      panel.classList.remove('visible');
+    }
+  }
+
+  private handleBuildingAction(action: BuildingAction, buildingId: EntityId): void {
+    if (this.game.getMoney() < action.cost) {
+      console.log('❌ Not enough money!');
+      return;
+    }
+    
+    if (action.action === 'train') {
+      // Train unit directly
+      this.network.trainUnit(buildingId, action.type);
+      console.log(`🎓 Training ${action.label}...`);
+    } else if (action.action === 'build') {
+      // Enter build mode
+      this.enterBuildMode(action.type, action.cost);
+    }
+  }
+
+  private enterBuildMode(type: EntityType, cost: number): void {
+    this.buildMode = { type, cost };
+    this.hideBuildingPanel();
+    
+    const indicator = document.getElementById('build-mode-indicator');
+    if (indicator) {
+      indicator.textContent = `BUILD MODE: Place ${type} - Click to place, ESC to cancel`;
+      indicator.classList.add('visible');
+    }
+    
+    console.log(`🏗️ Build mode: ${type}`);
+  }
+
+  private exitBuildMode(): void {
+    this.buildMode = null;
+    
+    const indicator = document.getElementById('build-mode-indicator');
+    if (indicator) {
+      indicator.classList.remove('visible');
+    }
+  }
+
+  private handleBuildPlacement(gridPos: GridPos): void {
+    if (!this.buildMode) return;
+    
+    // Send build command to server
+    this.network.buildStructure(this.buildMode.type, gridPos);
+    console.log(`🏗️ Building ${this.buildMode.type} at (${gridPos.x}, ${gridPos.y})`);
+    
+    // Exit build mode
+    this.exitBuildMode();
+  }
+
+  private handleDragSelection(x1: number, y1: number, x2: number, y2: number): void {
+    // Hide building panel when drag selecting
+    this.hideBuildingPanel();
+    this.selectedBuildingId = null;
+    this.selectedBuildingType = null;
+    
+    // For now, implement simple box selection
+    this.selectedUnitIds.clear();
+    
+    const minX = Math.min(x1, x2);
+    const maxX = Math.max(x1, x2);
+    const minY = Math.min(y1, y2);
+    const maxY = Math.max(y1, y2);
+    
+    // Sample grid positions within the selection box
+    for (let sx = minX; sx <= maxX; sx += 20) {
+      for (let sy = minY; sy <= maxY; sy += 20) {
+        const gridPos = this.renderer.screenToGrid(sx, sy);
+        if (gridPos) {
+          const entityId = this.renderer.getEntityAtGrid(gridPos);
+          if (entityId && this.game.isOwnUnit(entityId)) {
+            this.selectedUnitIds.add(entityId);
+          }
+        }
+      }
+    }
+    
+    this.updateSelectionUI();
+  }
+
+  private handleMoveCommand(target: GridPos): void {
+    const unitIds = Array.from(this.selectedUnitIds);
+    if (unitIds.length > 0) {
+      this.network.moveUnits(unitIds, target);
+      console.log(`🚶 Moving ${unitIds.length} units to (${target.x}, ${target.y})`);
+    }
+  }
+
+  private handleKeyPress(e: KeyboardEvent): void {
+    switch (e.key.toLowerCase()) {
+      case 's':
+        // Stop selected units
+        if (this.selectedUnitIds.size > 0) {
+          this.network.stopUnits(Array.from(this.selectedUnitIds));
+          console.log('🛑 Stopping units');
+        }
+        break;
+        
+      case 'a':
+        // Select all units
+        if (!this.buildMode) {
+          const allUnits = this.game.getOwnUnitIds();
+          this.selectedUnitIds = new Set(allUnits);
+          this.hideBuildingPanel();
+          this.selectedBuildingId = null;
+          this.updateSelectionUI();
+          console.log(`📋 Selected all ${allUnits.length} units`);
+        }
+        break;
+        
+      case 'escape':
+        // Cancel harvest dialog first, then build mode, then deselect
+        if (this.pendingHarvest) {
+          this.hideHarvestDialog();
+        } else if (this.buildMode) {
+          this.exitBuildMode();
+          console.log('🚫 Build mode cancelled');
+        } else {
+          this.selectedUnitIds.clear();
+          this.hideBuildingPanel();
+          this.selectedBuildingId = null;
+          this.selectedBuildingType = null;
+          this.updateSelectionUI();
+        }
+        break;
+    }
+  }
+
+  private updateSelectionUI(): void {
+    const selectionInfo = document.getElementById('selection-info');
+    if (selectionInfo) {
+      if (this.selectedBuildingId && this.selectedBuildingType) {
+        const typeNames: Record<string, string> = {
+          base: 'Base',
+          barracks: 'Barracks',
+          factory: 'Factory',
+        };
+        selectionInfo.textContent = `Selected: ${typeNames[this.selectedBuildingType] || this.selectedBuildingType}`;
+        this.hideUnitInfoPanel();
+      } else if (this.selectedUnitIds.size > 0) {
+        selectionInfo.textContent = `Selected: ${this.selectedUnitIds.size} unit${this.selectedUnitIds.size > 1 ? 's' : ''}`;
+        this.updateUnitInfoPanel();
+      } else {
+        selectionInfo.textContent = 'No selection';
+        this.hideUnitInfoPanel();
+      }
+    }
+  }
+
+  private updateUnitInfoPanel(): void {
+    const panel = document.getElementById('unit-info-panel');
+    if (!panel) return;
+
+    const selectedIds = Array.from(this.selectedUnitIds);
+    if (selectedIds.length === 0) {
+      this.hideUnitInfoPanel();
+      return;
+    }
+
+    // Get the first selected unit for display
+    const unit = this.game.getUnit(selectedIds[0]);
+    if (!unit) {
+      this.hideUnitInfoPanel();
+      return;
+    }
+
+    // Update unit icon and name
+    const iconEl = document.getElementById('unit-icon');
+    const nameEl = document.getElementById('unit-name');
+    
+    const unitInfo: Record<string, { icon: string; name: string }> = {
+      soldier: { icon: '🎖️', name: 'Soldier' },
+      tank: { icon: '🛡️', name: 'Tank' },
+      harvester: { icon: '🚜', name: 'Harvester' },
+    };
+    
+    const info = unitInfo[unit.type] || { icon: '❓', name: unit.type };
+    if (iconEl) iconEl.textContent = info.icon;
+    if (nameEl) {
+      nameEl.textContent = selectedIds.length > 1 
+        ? `${info.name} (+${selectedIds.length - 1} more)` 
+        : info.name;
+    }
+
+    // Update health bar
+    const healthFill = document.getElementById('unit-health-fill') as HTMLElement;
+    const healthText = document.getElementById('unit-health-text');
+    const healthPercent = (unit.health / unit.maxHealth) * 100;
+    
+    if (healthFill) {
+      healthFill.style.width = `${healthPercent}%`;
+      healthFill.classList.remove('low', 'medium');
+      if (healthPercent <= 25) {
+        healthFill.classList.add('low');
+      } else if (healthPercent <= 50) {
+        healthFill.classList.add('medium');
+      }
+    }
+    if (healthText) {
+      healthText.textContent = `${Math.ceil(unit.health)}/${unit.maxHealth}`;
+    }
+
+    // Update stats based on unit type
+    const statsContent = document.getElementById('unit-stats-content');
+    if (statsContent) {
+      statsContent.innerHTML = this.getUnitStatsHTML(unit);
+    }
+
+    panel.classList.add('visible');
+  }
+
+  private getUnitStatsHTML(unit: import('../shared/types').UnitState): string {
+    let html = '';
+
+    // Common stats
+    html += `<div class="stat-row"><span class="stat-label">Vision</span><span class="stat-value">${unit.visionRadius} tiles</span></div>`;
+
+    switch (unit.type) {
+      case 'soldier':
+        html += `<div class="stat-row"><span class="stat-label">Damage</span><span class="stat-value damage">${GAME_CONSTANTS.SOLDIER.damage}</span></div>`;
+        html += `<div class="stat-row"><span class="stat-label">Range</span><span class="stat-value">${GAME_CONSTANTS.SOLDIER.range} tiles</span></div>`;
+        html += `<div class="stat-row"><span class="stat-label">Speed</span><span class="stat-value speed">${GAME_CONSTANTS.SOLDIER.speed} t/s</span></div>`;
+        break;
+        
+      case 'tank':
+        html += `<div class="stat-row"><span class="stat-label">Damage</span><span class="stat-value damage">${GAME_CONSTANTS.TANK.damage}</span></div>`;
+        html += `<div class="stat-row"><span class="stat-label">Range</span><span class="stat-value">${GAME_CONSTANTS.TANK.range} tiles</span></div>`;
+        html += `<div class="stat-row"><span class="stat-label">Speed</span><span class="stat-value speed">${GAME_CONSTANTS.TANK.speed} t/s</span></div>`;
+        break;
+        
+      case 'harvester':
+        const harvState = unit.harvesterState;
+        const carrying = harvState?.carryingAmount || 0;
+        const capacity = GAME_CONSTANTS.HARVESTER.capacity;
+        const cargoPercent = (carrying / capacity) * 100;
+        
+        html += `<div class="stat-row"><span class="stat-label">Capacity</span><span class="stat-value gold">${capacity} gold</span></div>`;
+        html += `<div class="stat-row"><span class="stat-label">Speed</span><span class="stat-value speed">${GAME_CONSTANTS.HARVESTER.speed} t/s</span></div>`;
+        
+        // Status
+        let status = 'Idle';
+        if (harvState?.isHarvesting) {
+          if (harvState.returningToBase) {
+            if (harvState.unloadStartTime) {
+              status = '📦 Unloading...';
+            } else {
+              status = '🏠 Returning to base';
+            }
+          } else if (harvState.harvestStartTime) {
+            status = '⛏️ Harvesting...';
+          } else {
+            status = '🚶 Moving to resource';
+          }
+        }
+        html += `<div class="stat-row"><span class="stat-label">Status</span><span class="stat-value">${status}</span></div>`;
+        
+        // Cargo bar
+        html += `
+          <div class="cargo-bar">
+            <div class="cargo-fill" style="width: ${cargoPercent}%"></div>
+            <span class="cargo-text">Cargo: ${carrying}/${capacity}</span>
+          </div>
+        `;
+        break;
+    }
+
+    return html;
+  }
+
+  private hideUnitInfoPanel(): void {
+    const panel = document.getElementById('unit-info-panel');
+    if (panel) {
+      panel.classList.remove('visible');
+    }
+  }
+
+  // Called from main to update button states based on money
+  updateBuildingPanelState(): void {
+    const actionsContainer = document.getElementById('building-actions');
+    if (!actionsContainer || !this.selectedBuildingType) return;
+    
+    const actions = BUILDING_ACTIONS[this.selectedBuildingType] || [];
+    const buttons = actionsContainer.querySelectorAll('.action-btn');
+    
+    buttons.forEach((btn, index) => {
+      if (actions[index]) {
+        (btn as HTMLButtonElement).disabled = this.game.getMoney() < actions[index].cost;
+      }
+    });
+  }
+
+  // Called from main to update unit info panel in real-time
+  updateUnitInfoPanelState(): void {
+    if (this.selectedUnitIds.size > 0) {
+      this.updateUnitInfoPanel();
+    }
+  }
+
+  getSelectedUnitIds(): EntityId[] {
+    return Array.from(this.selectedUnitIds);
+  }
+
+  clearSelection(): void {
+    this.selectedUnitIds.clear();
+    this.hideBuildingPanel();
+    this.selectedBuildingId = null;
+    this.selectedBuildingType = null;
+    this.updateSelectionUI();
+  }
+}

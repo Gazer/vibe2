@@ -1,0 +1,951 @@
+// ============================================
+// RTS Multiplayer Game - Server Game Logic
+// ============================================
+
+import {
+  type EntityId,
+  type PlayerId,
+  type GridPos,
+  type EntityType,
+  type UnitState,
+  type BuildingState,
+  type ResourceState,
+  type PlayerState,
+  type GameState,
+  type VisibleGameState,
+  type TileVisibility,
+  type ServerMessage,
+  GAME_CONSTANTS,
+  generateEntityId,
+  gridPosToKey,
+  gridDistance,
+} from '../shared/types';
+
+export class Game {
+  state: GameState;
+  private playerCount = 0;
+
+  constructor() {
+    this.state = {
+      units: new Map(),
+      buildings: new Map(),
+      resources: new Map(),
+      players: new Map(),
+      mapSize: { width: GAME_CONSTANTS.MAP_WIDTH, height: GAME_CONSTANTS.MAP_HEIGHT },
+    };
+
+    // Generate resource clusters
+    this.generateResources();
+  }
+
+  private generateResources(): void {
+    const clusters = [
+      { x: 5, y: 5 },
+      { x: 35, y: 5 },
+      { x: 5, y: 25 },
+      { x: 35, y: 25 },
+      { x: 20, y: 15 },
+    ];
+
+    for (const cluster of clusters) {
+      for (let dx = -1; dx <= 1; dx++) {
+        for (let dy = -1; dy <= 1; dy++) {
+          const resource: ResourceState = {
+            id: generateEntityId(),
+            tile: { x: cluster.x + dx, y: cluster.y + dy },
+            amount: GAME_CONSTANTS.RESOURCE_PER_POINT, // 10 gold per point
+          };
+          this.state.resources.set(resource.id, resource);
+        }
+      }
+    }
+  }
+
+  addPlayer(playerId: PlayerId): void {
+    const color = GAME_CONSTANTS.PLAYER_COLORS[this.playerCount % GAME_CONSTANTS.PLAYER_COLORS.length];
+    this.playerCount++;
+
+    const player: PlayerState = {
+      id: playerId,
+      money: GAME_CONSTANTS.STARTING_MONEY,
+      color,
+    };
+    this.state.players.set(playerId, player);
+
+    // Spawn base at different positions based on player count
+    const basePositions = [
+      { x: 2, y: 2 },
+      { x: 37, y: 27 },
+      { x: 2, y: 27 },
+      { x: 37, y: 2 },
+    ];
+    const basePos = basePositions[(this.playerCount - 1) % basePositions.length];
+
+    const base: BuildingState = {
+      id: generateEntityId(),
+      type: 'base',
+      tile: basePos,
+      ownerId: playerId,
+      health: GAME_CONSTANTS.BASE.health,
+      maxHealth: GAME_CONSTANTS.BASE.health,
+      visionRadius: GAME_CONSTANTS.BASE.visionRadius,
+    };
+    this.state.buildings.set(base.id, base);
+
+    // Spawn initial units
+    for (let i = 0; i < 3; i++) {
+      const soldier: UnitState = {
+        id: generateEntityId(),
+        type: 'soldier',
+        tile: { x: basePos.x + 2 + i, y: basePos.y + 1 },
+        moveProgress: 0,
+        ownerId: playerId,
+        health: GAME_CONSTANTS.SOLDIER.health,
+        maxHealth: GAME_CONSTANTS.SOLDIER.health,
+        visionRadius: GAME_CONSTANTS.SOLDIER.visionRadius,
+      };
+      this.state.units.set(soldier.id, soldier);
+    }
+  }
+
+  removePlayer(playerId: PlayerId): void {
+    this.state.players.delete(playerId);
+
+    // Remove player's units
+    for (const [id, unit] of this.state.units) {
+      if (unit.ownerId === playerId) {
+        this.state.units.delete(id);
+      }
+    }
+
+    // Remove player's buildings
+    for (const [id, building] of this.state.buildings) {
+      if (building.ownerId === playerId) {
+        this.state.buildings.delete(id);
+      }
+    }
+  }
+
+  moveUnits(playerId: PlayerId, unitIds: EntityId[], target: GridPos): void {
+    // When moving multiple units, assign spread out destinations
+    const validUnits: UnitState[] = [];
+    
+    for (const unitId of unitIds) {
+      const unit = this.state.units.get(unitId);
+      if (!unit) continue;
+      if (unit.ownerId !== playerId) continue;
+      // Clear attack state when given a move command
+      if (unit.combatState) {
+        unit.combatState.isAttacking = false;
+        unit.combatState.attackTargetId = undefined;
+        unit.combatState.attackTargetType = undefined;
+      }
+      validUnits.push(unit);
+    }
+    
+    if (validUnits.length === 0) return;
+    
+    // Validate target is within map bounds
+    if (target.x < 0 || target.x >= this.state.mapSize.width ||
+        target.y < 0 || target.y >= this.state.mapSize.height) {
+      return;
+    }
+    
+    if (validUnits.length === 1) {
+      // Single unit - just move to target
+      validUnits[0].targetTile = { ...target };
+    } else {
+      // Multiple units - spread them out around the target in a formation
+      const assignedTiles = new Set<string>();
+      
+      // Generate positions in spiral pattern around target
+      const positions = this.generateFormationPositions(target, validUnits.length);
+      
+      for (let i = 0; i < validUnits.length; i++) {
+        const unit = validUnits[i];
+        const pos = positions[i];
+        unit.targetTile = { ...pos };
+        assignedTiles.add(`${pos.x},${pos.y}`);
+      }
+    }
+  }
+
+  // Generate formation positions around a center point
+  private generateFormationPositions(center: GridPos, count: number): GridPos[] {
+    const positions: GridPos[] = [];
+    const usedTiles = new Set<string>();
+    
+    // Start with the center
+    positions.push({ ...center });
+    usedTiles.add(`${center.x},${center.y}`);
+    
+    // Spiral outward
+    let radius = 1;
+    while (positions.length < count) {
+      // Go around the perimeter at this radius
+      for (let dx = -radius; dx <= radius && positions.length < count; dx++) {
+        for (let dy = -radius; dy <= radius && positions.length < count; dy++) {
+          // Only consider the perimeter (not inside)
+          if (Math.abs(dx) !== radius && Math.abs(dy) !== radius) continue;
+          
+          const pos = { x: center.x + dx, y: center.y + dy };
+          const key = `${pos.x},${pos.y}`;
+          
+          // Check bounds and not already used
+          if (pos.x >= 0 && pos.x < this.state.mapSize.width &&
+              pos.y >= 0 && pos.y < this.state.mapSize.height &&
+              !usedTiles.has(key)) {
+            positions.push(pos);
+            usedTiles.add(key);
+          }
+        }
+      }
+      radius++;
+      
+      // Safety limit
+      if (radius > 10) break;
+    }
+    
+    return positions;
+  }
+
+  // Command units to attack a target (unit or building)
+  attackTarget(playerId: PlayerId, unitIds: EntityId[], targetId: EntityId): void {
+    // Determine if target is a unit or building
+    const targetUnit = this.state.units.get(targetId);
+    const targetBuilding = this.state.buildings.get(targetId);
+    
+    if (!targetUnit && !targetBuilding) return;
+    
+    const targetType: 'unit' | 'building' = targetUnit ? 'unit' : 'building';
+    const targetOwnerId = targetUnit ? targetUnit.ownerId : targetBuilding!.ownerId;
+    
+    // Can't attack own stuff
+    if (targetOwnerId === playerId) return;
+    
+    for (const unitId of unitIds) {
+      const unit = this.state.units.get(unitId);
+      if (!unit) continue;
+      if (unit.ownerId !== playerId) continue;
+      // Harvesters can't attack
+      if (unit.type === 'harvester') continue;
+      
+      // Set combat state
+      unit.combatState = {
+        attackTargetId: targetId,
+        attackTargetType: targetType,
+        isAttacking: true,
+        lastAttackTick: unit.combatState?.lastAttackTick,
+      };
+      
+      // Get target position to move toward if out of range
+      const targetTile = targetUnit ? targetUnit.tile : targetBuilding!.tile;
+      const dist = gridDistance(unit.tile, targetTile);
+      const range = this.getUnitRange(unit.type);
+      
+      if (dist > range) {
+        // Move toward target
+        unit.targetTile = { ...targetTile };
+      } else {
+        // Already in range, stop moving
+        unit.targetTile = undefined;
+        unit.moveProgress = 0;
+      }
+    }
+  }
+
+  private getUnitRange(type: EntityType): number {
+    switch (type) {
+      case 'soldier': return GAME_CONSTANTS.SOLDIER.range;
+      case 'tank': return GAME_CONSTANTS.TANK.range;
+      default: return 0;
+    }
+  }
+
+  private getUnitDamage(type: EntityType): number {
+    switch (type) {
+      case 'soldier': return GAME_CONSTANTS.SOLDIER.damage;
+      case 'tank': return GAME_CONSTANTS.TANK.damage;
+      default: return 0;
+    }
+  }
+
+  private getUnitAttackCooldown(type: EntityType): number {
+    switch (type) {
+      case 'soldier': return GAME_CONSTANTS.SOLDIER.attackCooldown;
+      case 'tank': return GAME_CONSTANTS.TANK.attackCooldown;
+      default: return 1000;
+    }
+  }
+
+  buildStructure(playerId: PlayerId, buildingType: EntityType, tile: GridPos): boolean {
+    const player = this.state.players.get(playerId);
+    if (!player) return false;
+
+    // Check costs
+    let cost = 0;
+    let health = 0;
+    let visionRadius = 4;
+
+    switch (buildingType) {
+      case 'barracks':
+        cost = GAME_CONSTANTS.BARRACKS.cost;
+        health = GAME_CONSTANTS.BARRACKS.health;
+        visionRadius = GAME_CONSTANTS.BARRACKS.visionRadius;
+        break;
+      case 'factory':
+        cost = GAME_CONSTANTS.FACTORY.cost;
+        health = GAME_CONSTANTS.FACTORY.health;
+        visionRadius = GAME_CONSTANTS.FACTORY.visionRadius;
+        break;
+      default:
+        return false;
+    }
+
+    if (player.money < cost) return false;
+
+    // Check tile is valid
+    if (tile.x < 0 || tile.x >= this.state.mapSize.width ||
+        tile.y < 0 || tile.y >= this.state.mapSize.height) {
+      return false;
+    }
+
+    // Check tile is not occupied
+    for (const building of this.state.buildings.values()) {
+      if (building.tile.x === tile.x && building.tile.y === tile.y) {
+        return false;
+      }
+    }
+
+    // Deduct cost and create building
+    player.money -= cost;
+
+    const building: BuildingState = {
+      id: generateEntityId(),
+      type: buildingType,
+      tile,
+      ownerId: playerId,
+      health,
+      maxHealth: health,
+      visionRadius,
+    };
+    this.state.buildings.set(building.id, building);
+
+    return true;
+  }
+
+  trainUnit(playerId: PlayerId, buildingId: EntityId, unitType: EntityType): boolean {
+    const player = this.state.players.get(playerId);
+    const building = this.state.buildings.get(buildingId);
+
+    if (!player || !building) return false;
+    if (building.ownerId !== playerId) return false;
+
+    // Validate building can train this unit
+    let cost = 0;
+    let health = 0;
+    let visionRadius = 5;
+
+    if (unitType === 'soldier' && building.type === 'barracks') {
+      cost = GAME_CONSTANTS.SOLDIER.cost;
+      health = GAME_CONSTANTS.SOLDIER.health;
+      visionRadius = GAME_CONSTANTS.SOLDIER.visionRadius;
+    } else if (unitType === 'tank' && building.type === 'factory') {
+      cost = GAME_CONSTANTS.TANK.cost;
+      health = GAME_CONSTANTS.TANK.health;
+      visionRadius = GAME_CONSTANTS.TANK.visionRadius;
+    } else if (unitType === 'harvester' && building.type === 'base') {
+      cost = GAME_CONSTANTS.HARVESTER.cost;
+      health = GAME_CONSTANTS.HARVESTER.health;
+      visionRadius = GAME_CONSTANTS.HARVESTER.visionRadius;
+    } else {
+      return false;
+    }
+
+    if (player.money < cost) return false;
+
+    player.money -= cost;
+
+    // Find a free spawn tile around the building
+    const spawnTile = this.findFreeSpawnTile(building.tile, building.type);
+    
+    if (!spawnTile) {
+      // Refund if no space
+      player.money += cost;
+      return false;
+    }
+
+    const unit: UnitState = {
+      id: generateEntityId(),
+      type: unitType,
+      tile: spawnTile,
+      moveProgress: 0,
+      ownerId: playerId,
+      health,
+      maxHealth: health,
+      visionRadius,
+      // Initialize harvester state for harvesters
+      ...(unitType === 'harvester' ? {
+        harvesterState: {
+          isHarvesting: false,
+          carryingAmount: 0,
+          returningToBase: false,
+        }
+      } : {}),
+    };
+    this.state.units.set(unit.id, unit);
+
+    return true;
+  }
+
+  startHarvesting(playerId: PlayerId, harvesterId: EntityId, resourceId: EntityId): boolean {
+    const unit = this.state.units.get(harvesterId);
+    const resource = this.state.resources.get(resourceId);
+    
+    if (!unit || !resource) return false;
+    if (unit.ownerId !== playerId) return false;
+    if (unit.type !== 'harvester') return false;
+    
+    // Find the player's base
+    let baseId: EntityId | undefined;
+    for (const building of this.state.buildings.values()) {
+      if (building.ownerId === playerId && building.type === 'base') {
+        baseId = building.id;
+        break;
+      }
+    }
+    
+    if (!baseId) {
+      console.log('❌ No base found for player');
+      return false;
+    }
+    
+    // Initialize or update harvester state
+    unit.harvesterState = {
+      isHarvesting: true,
+      targetResourceId: resourceId,
+      targetResourceTile: { ...resource.tile },
+      carryingAmount: unit.harvesterState?.carryingAmount || 0,
+      returningToBase: false,
+      baseId,
+    };
+    
+    // Set target to move to resource
+    unit.targetTile = { ...resource.tile };
+    
+    console.log(`🚜 Harvester ${harvesterId} assigned to resource ${resourceId}`);
+    return true;
+  }
+
+  private findFreeSpawnTile(buildingTile: GridPos, buildingType: EntityType): GridPos | null {
+    // Building sizes (radius from center)
+    const buildingSize = buildingType === 'base' ? 2 : buildingType === 'factory' ? 1 : 1;
+    
+    // Check tiles around the building in a spiral pattern
+    const offsets: GridPos[] = [];
+    
+    // Generate offsets starting from right side, going clockwise
+    for (let dist = buildingSize; dist <= buildingSize + 2; dist++) {
+      // Right side
+      for (let dy = -dist; dy <= dist; dy++) {
+        offsets.push({ x: dist, y: dy });
+      }
+      // Bottom side
+      for (let dx = dist - 1; dx >= -dist; dx--) {
+        offsets.push({ x: dx, y: dist });
+      }
+      // Left side
+      for (let dy = dist - 1; dy >= -dist; dy--) {
+        offsets.push({ x: -dist, y: dy });
+      }
+      // Top side
+      for (let dx = -dist + 1; dx < dist; dx++) {
+        offsets.push({ x: dx, y: -dist });
+      }
+    }
+    
+    for (const offset of offsets) {
+      const tile: GridPos = {
+        x: buildingTile.x + offset.x,
+        y: buildingTile.y + offset.y,
+      };
+      
+      if (this.isTileFree(tile)) {
+        return tile;
+      }
+    }
+    
+    return null;
+  }
+
+  private isTileFree(tile: GridPos): boolean {
+    // Check bounds
+    if (tile.x < 0 || tile.x >= this.state.mapSize.width ||
+        tile.y < 0 || tile.y >= this.state.mapSize.height) {
+      return false;
+    }
+    
+    // Check for units
+    for (const unit of this.state.units.values()) {
+      if (unit.tile.x === tile.x && unit.tile.y === tile.y) {
+        return false;
+      }
+    }
+    
+    // Check for buildings (considering their size)
+    for (const building of this.state.buildings.values()) {
+      const size = building.type === 'base' ? 2 : building.type === 'factory' ? 1.8 : 1.5;
+      const halfSize = size / 2;
+      
+      if (tile.x >= building.tile.x - halfSize && tile.x < building.tile.x + halfSize + 1 &&
+          tile.y >= building.tile.y - halfSize && tile.y < building.tile.y + halfSize + 1) {
+        return false;
+      }
+    }
+    
+    // Check for resources
+    for (const resource of this.state.resources.values()) {
+      if (resource.tile.x === tile.x && resource.tile.y === tile.y) {
+        return false;
+      }
+    }
+    
+    return true;
+  }
+
+  // Check if a tile is occupied by another unit (excluding the given unit)
+  private isTileOccupiedByUnit(tile: GridPos, excludeUnitId: EntityId): boolean {
+    for (const unit of this.state.units.values()) {
+      if (unit.id === excludeUnitId) continue;
+      if (unit.tile.x === tile.x && unit.tile.y === tile.y) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  // Find nearest free tile around a position
+  private findNearestFreeTile(center: GridPos, excludeUnitId: EntityId): GridPos | null {
+    // Search in expanding squares around center
+    for (let radius = 1; radius <= 5; radius++) {
+      for (let dx = -radius; dx <= radius; dx++) {
+        for (let dy = -radius; dy <= radius; dy++) {
+          // Only check perimeter at this radius
+          if (Math.abs(dx) !== radius && Math.abs(dy) !== radius) continue;
+          
+          const tile = { x: center.x + dx, y: center.y + dy };
+          
+          // Check bounds
+          if (tile.x < 0 || tile.x >= this.state.mapSize.width ||
+              tile.y < 0 || tile.y >= this.state.mapSize.height) {
+            continue;
+          }
+          
+          // Check if free from units and buildings
+          if (!this.isTileOccupiedByUnit(tile, excludeUnitId) && 
+              !this.isTileOccupiedByBuilding(tile)) {
+            return tile;
+          }
+        }
+      }
+    }
+    return null;
+  }
+
+  // Check if a tile is occupied by a building
+  private isTileOccupiedByBuilding(tile: GridPos): boolean {
+    for (const building of this.state.buildings.values()) {
+      const size = building.type === 'base' ? 2 : building.type === 'factory' ? 1.8 : 1.5;
+      const halfSize = size / 2;
+      
+      if (tile.x >= building.tile.x - halfSize && tile.x < building.tile.x + halfSize + 1 &&
+          tile.y >= building.tile.y - halfSize && tile.y < building.tile.y + halfSize + 1) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  tick(): void {
+    // Update passive income
+    for (const player of this.state.players.values()) {
+      // Income per tick: (5 per minute) / (20 ticks * 60 seconds)
+      player.money += GAME_CONSTANTS.PASSIVE_INCOME / (GAME_CONSTANTS.TICK_RATE * 60);
+    }
+
+    // Move units toward their targets
+    const tickSeconds = GAME_CONSTANTS.TICK_MS / 1000; // 0.05 seconds per tick
+    
+    for (const unit of this.state.units.values()) {
+      if (!unit.targetTile) continue;
+
+      const { tile, targetTile } = unit;
+      
+      // Get unit speed (tiles per second)
+      let speed: number;
+      switch (unit.type) {
+        case 'soldier': speed = GAME_CONSTANTS.SOLDIER.speed; break;
+        case 'tank': speed = GAME_CONSTANTS.TANK.speed; break;
+        case 'harvester': speed = GAME_CONSTANTS.HARVESTER.speed; break;
+        default: speed = 1;
+      }
+      
+      // Calculate direction to target
+      const dx = Math.sign(targetTile.x - tile.x);
+      const dy = Math.sign(targetTile.y - tile.y);
+      
+      // Diagonal movement takes longer (sqrt(2) distance)
+      const isDiagonal = dx !== 0 && dy !== 0;
+      const tileCost = isDiagonal ? 1.414 : 1; // sqrt(2) ≈ 1.414
+      
+      // Calculate movement this tick
+      const moveAmount = speed * tickSeconds; // tiles to move this tick
+      unit.moveProgress += moveAmount;
+      
+      // Move to next tile when progress >= tileCost
+      while (unit.moveProgress >= tileCost && (tile.x !== targetTile.x || tile.y !== targetTile.y)) {
+        unit.moveProgress -= tileCost;
+        
+        // Recalculate direction (might change after each step)
+        const stepDx = Math.sign(targetTile.x - tile.x);
+        const stepDy = Math.sign(targetTile.y - tile.y);
+        
+        // Move diagonally if both dx and dy are non-zero, otherwise move straight
+        if (stepDx !== 0) tile.x += stepDx;
+        if (stepDy !== 0) tile.y += stepDy;
+      }
+
+      // Check if reached target
+      if (tile.x === targetTile.x && tile.y === targetTile.y) {
+        // Check if target tile is occupied by another unit
+        if (this.isTileOccupiedByUnit(tile, unit.id)) {
+          // Find nearest free tile
+          const freeTile = this.findNearestFreeTile(tile, unit.id);
+          if (freeTile) {
+            unit.targetTile = freeTile;
+          } else {
+            // No free tile found, just stop
+            unit.targetTile = undefined;
+            unit.moveProgress = 0;
+          }
+        } else {
+          // Tile is free, stop here
+          unit.targetTile = undefined;
+          unit.moveProgress = 0;
+        }
+      }
+    }
+
+    // Process harvesters
+    this.processHarvesters();
+
+    // TODO: Auto-attack logic
+  }
+
+  private processHarvesters(): void {
+    const now = Date.now();
+    
+    for (const unit of this.state.units.values()) {
+      if (unit.type !== 'harvester' || !unit.harvesterState?.isHarvesting) continue;
+      
+      const harvState = unit.harvesterState;
+      
+      // If returning to base
+      if (harvState.returningToBase) {
+        const base = this.state.buildings.get(harvState.baseId!);
+        if (!base) {
+          // Base destroyed, stop harvesting
+          harvState.isHarvesting = false;
+          continue;
+        }
+        
+        // Check if at base (within 2 tiles for base size)
+        const distToBase = gridDistance(unit.tile, base.tile);
+        if (distToBase <= 2) {
+          // Start unloading if not already
+          if (!harvState.unloadStartTime) {
+            harvState.unloadStartTime = now;
+            console.log(`📦 Harvester started unloading at base`);
+          }
+          
+          // Check if unload complete
+          const unloadDuration = now - harvState.unloadStartTime;
+          if (unloadDuration >= GAME_CONSTANTS.HARVESTER.unloadTime) {
+            // Unload complete - transfer resources to player
+            const player = this.state.players.get(unit.ownerId);
+            if (player) {
+              player.money += harvState.carryingAmount;
+              console.log(`💰 Harvester delivered ${harvState.carryingAmount} gold. Player now has ${Math.floor(player.money)}`);
+            }
+            
+            harvState.carryingAmount = 0;
+            harvState.returningToBase = false;
+            harvState.unloadStartTime = undefined;
+            
+            // Check if target resource still exists
+            const targetResource = this.state.resources.get(harvState.targetResourceId!);
+            if (targetResource && targetResource.amount > 0) {
+              // Go back to same resource
+              unit.targetTile = { ...targetResource.tile };
+            } else {
+              // Resource depleted - look for another resource in the same cluster
+              const nearbyResource = this.findNearbyResource(harvState.targetResourceTile!);
+              if (nearbyResource) {
+                // Found another resource in the cluster
+                harvState.targetResourceId = nearbyResource.id;
+                harvState.targetResourceTile = { ...nearbyResource.tile };
+                unit.targetTile = { ...nearbyResource.tile };
+                console.log(`🔄 Harvester switching to nearby resource at (${nearbyResource.tile.x}, ${nearbyResource.tile.y})`);
+              } else {
+                // No more resources in cluster - go idle outside the base
+                harvState.isHarvesting = false;
+                harvState.targetResourceId = undefined;
+                harvState.targetResourceTile = undefined;
+                
+                // Find a spot outside the base to park
+                const base = this.state.buildings.get(harvState.baseId!);
+                if (base) {
+                  const parkingSpot = this.findParkingSpotNearBase(base.tile, unit.id);
+                  if (parkingSpot) {
+                    unit.targetTile = parkingSpot;
+                  }
+                }
+                console.log('⚠️ Cluster depleted. Harvester going idle.');
+              }
+            }
+          }
+        } else if (!unit.targetTile) {
+          // Not at base and no target, navigate to base
+          unit.targetTile = { ...base.tile };
+        }
+        continue;
+      }
+      
+      // Moving to or at resource
+      const resource = this.state.resources.get(harvState.targetResourceId!);
+      if (!resource) {
+        // Resource gone - look for another in the same cluster
+        const nearbyResource = this.findNearbyResource(harvState.targetResourceTile!);
+        if (nearbyResource) {
+          // Found another resource in the cluster
+          harvState.targetResourceId = nearbyResource.id;
+          harvState.targetResourceTile = { ...nearbyResource.tile };
+          unit.targetTile = { ...nearbyResource.tile };
+          harvState.harvestStartTime = undefined;
+          harvState.lastHarvestTick = undefined;
+          console.log(`🔄 Harvester switching to nearby resource at (${nearbyResource.tile.x}, ${nearbyResource.tile.y})`);
+        } else if (harvState.carryingAmount > 0) {
+          // No more resources, but have cargo - return to base
+          this.sendHarvesterToBase(unit);
+        } else {
+          // No cargo and no resources - go idle outside base
+          harvState.isHarvesting = false;
+          harvState.targetResourceId = undefined;
+          harvState.targetResourceTile = undefined;
+          
+          const base = this.state.buildings.get(harvState.baseId!);
+          if (base) {
+            const parkingSpot = this.findParkingSpotNearBase(base.tile, unit.id);
+            if (parkingSpot) {
+              unit.targetTile = parkingSpot;
+            }
+          }
+          console.log('⚠️ Cluster depleted. Harvester going idle.');
+        }
+        continue;
+      }
+      
+      // Check if at resource (adjacent tile is fine)
+      const distToResource = gridDistance(unit.tile, resource.tile);
+      if (distToResource <= 1) {
+        // At resource, start or continue harvesting
+        if (!harvState.harvestStartTime) {
+          harvState.harvestStartTime = now;
+          harvState.lastHarvestTick = now;
+          console.log(`🚜 Harvester started harvesting at resource`);
+        }
+        
+        // Calculate time per unit (e.g., 10 seconds / 5 capacity = 2 seconds per unit)
+        const timePerUnit = GAME_CONSTANTS.HARVESTER.harvestTime / GAME_CONSTANTS.HARVESTER.capacity;
+        const timeSinceLastTick = now - (harvState.lastHarvestTick || now);
+        
+        // Harvest one unit at a time
+        if (timeSinceLastTick >= timePerUnit && harvState.carryingAmount < GAME_CONSTANTS.HARVESTER.capacity && resource.amount > 0) {
+          // Harvest 1 unit
+          resource.amount -= 1;
+          harvState.carryingAmount += 1;
+          harvState.lastHarvestTick = now;
+          
+          console.log(`🚜 Harvested 1 gold. Carrying: ${harvState.carryingAmount}/${GAME_CONSTANTS.HARVESTER.capacity}. Resource remaining: ${resource.amount}`);
+          
+          // Remove depleted resource
+          if (resource.amount <= 0) {
+            this.state.resources.delete(resource.id);
+            console.log(`⛏️ Resource depleted and removed`);
+          }
+        }
+        
+        // Check if fully loaded or resource depleted
+        if (harvState.carryingAmount >= GAME_CONSTANTS.HARVESTER.capacity || resource.amount <= 0) {
+          harvState.harvestStartTime = undefined;
+          harvState.lastHarvestTick = undefined;
+          
+          // Return to base
+          this.sendHarvesterToBase(unit);
+        }
+      } else if (!unit.targetTile) {
+        // Not at resource and no movement target
+        unit.targetTile = { ...resource.tile };
+      }
+    }
+  }
+
+  private sendHarvesterToBase(unit: UnitState): void {
+    if (!unit.harvesterState) return;
+    
+    const base = this.state.buildings.get(unit.harvesterState.baseId!);
+    if (base) {
+      unit.harvesterState.returningToBase = true;
+      unit.targetTile = { ...base.tile };
+    } else {
+      unit.harvesterState.isHarvesting = false;
+    }
+  }
+
+  // Find a resource near a position (within same cluster - adjacent tiles only)
+  private findNearbyResource(originalTile: GridPos): ResourceState | null {
+    let closestResource: ResourceState | null = null;
+    let closestDistance = Infinity;
+    
+    for (const resource of this.state.resources.values()) {
+      if (resource.amount <= 0) continue;
+      
+      // Only check adjacent tiles (max 1 tile away = same 3x3 cluster)
+      const dx = Math.abs(resource.tile.x - originalTile.x);
+      const dy = Math.abs(resource.tile.y - originalTile.y);
+      
+      // Must be within 1 tile in both X and Y (same 3x3 cluster)
+      if (dx <= 1 && dy <= 1) {
+        const dist = dx + dy;
+        if (dist < closestDistance) {
+          closestDistance = dist;
+          closestResource = resource;
+        }
+      }
+    }
+    
+    return closestResource;
+  }
+
+  // Find a parking spot outside the base for idle harvesters
+  private findParkingSpotNearBase(baseTile: GridPos, excludeUnitId: EntityId): GridPos | null {
+    // Base is 2x2, so look for spots starting at distance 3
+    for (let radius = 3; radius <= 5; radius++) {
+      for (let dx = -radius; dx <= radius; dx++) {
+        for (let dy = -radius; dy <= radius; dy++) {
+          // Only check perimeter at this radius
+          if (Math.abs(dx) !== radius && Math.abs(dy) !== radius) continue;
+          
+          const tile = { x: baseTile.x + dx, y: baseTile.y + dy };
+          
+          // Check bounds
+          if (tile.x < 0 || tile.x >= this.state.mapSize.width ||
+              tile.y < 0 || tile.y >= this.state.mapSize.height) {
+            continue;
+          }
+          
+          // Check if free from units and buildings
+          if (!this.isTileOccupiedByUnit(tile, excludeUnitId) && 
+              !this.isTileOccupiedByBuilding(tile)) {
+            return tile;
+          }
+        }
+      }
+    }
+    return null;
+  }
+
+  getVisibleStateForPlayer(playerId: PlayerId): VisibleGameState {
+    const player = this.state.players.get(playerId);
+    if (!player) {
+      return {
+        units: [],
+        buildings: [],
+        resources: [],
+        player: { id: playerId, money: 0, color: 0xffffff },
+        visibility: {},
+      };
+    }
+
+    // Calculate visibility for this player
+    const visibility: Record<string, TileVisibility> = {};
+
+    // Get all entities owned by this player for vision calculation
+    const ownedEntities: (UnitState | BuildingState)[] = [];
+
+    for (const unit of this.state.units.values()) {
+      if (unit.ownerId === playerId) {
+        ownedEntities.push(unit);
+      }
+    }
+
+    for (const building of this.state.buildings.values()) {
+      if (building.ownerId === playerId) {
+        ownedEntities.push(building);
+      }
+    }
+
+    // Mark visible tiles
+    for (const entity of ownedEntities) {
+      const radius = entity.visionRadius;
+      for (let dx = -radius; dx <= radius; dx++) {
+        for (let dy = -radius; dy <= radius; dy++) {
+          if (Math.abs(dx) + Math.abs(dy) <= radius) {
+            const x = entity.tile.x + dx;
+            const y = entity.tile.y + dy;
+            if (x >= 0 && x < this.state.mapSize.width &&
+                y >= 0 && y < this.state.mapSize.height) {
+              const key = gridPosToKey({ x, y });
+              visibility[key] = { visible: true, discovered: true };
+            }
+          }
+        }
+      }
+    }
+
+    // Filter visible units
+    const visibleUnits: UnitState[] = [];
+    for (const unit of this.state.units.values()) {
+      const key = gridPosToKey(unit.tile);
+      if (unit.ownerId === playerId || visibility[key]?.visible) {
+        visibleUnits.push({ ...unit });
+      }
+    }
+
+    // Filter visible buildings
+    const visibleBuildings: BuildingState[] = [];
+    for (const building of this.state.buildings.values()) {
+      const key = gridPosToKey(building.tile);
+      if (building.ownerId === playerId || visibility[key]?.visible) {
+        visibleBuildings.push({ ...building });
+      }
+    }
+
+    // Resources in visible areas
+    const visibleResources: ResourceState[] = [];
+    for (const resource of this.state.resources.values()) {
+      const key = gridPosToKey(resource.tile);
+      if (visibility[key]?.visible) {
+        visibleResources.push({ ...resource });
+      }
+    }
+
+    return {
+      units: visibleUnits,
+      buildings: visibleBuildings,
+      resources: visibleResources,
+      player: { ...player },
+      visibility,
+    };
+  }
+}
