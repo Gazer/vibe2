@@ -460,6 +460,15 @@
     <div class="actions" id="building-actions">
       <!-- Actions will be populated by JS -->
     </div>
+    <div id="building-production-queue" style="margin-top: 15px; display: none;">
+      <div style="font-size: 12px; color: #3498db; margin-bottom: 5px;">Production Queue</div>
+      <div style="display: flex; gap: 5px; margin-bottom: 8px;" id="building-queue-list">
+        <!-- Queue items -->
+      </div>
+      <div class="cargo-bar" id="building-progress-bar-container" style="display: none; border-color: #3498db; margin-top: 0;">
+        <div class="cargo-fill" id="building-progress-fill" style="background: linear-gradient(to right, #2980b9, #3498db); width: 0%;"></div>
+      </div>
+    </div>
   </div>
 
   <!-- Build Mode Indicator -->

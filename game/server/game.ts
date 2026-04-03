@@ -123,6 +123,8 @@ export class Game {
       health: GAME_CONSTANTS.BASE.health,
       maxHealth: GAME_CONSTANTS.BASE.health,
       visionRadius: GAME_CONSTANTS.BASE.visionRadius,
+      productionQueue: [],
+      productionTimer: 0,
     };
     this.state.buildings.set(base.id, base);
 
@@ -433,6 +435,8 @@ export class Game {
       health,
       maxHealth: health,
       visionRadius,
+      productionQueue: [],
+      productionTimer: 0,
     };
     this.state.buildings.set(building.id, building);
 
@@ -469,36 +473,11 @@ export class Game {
 
     if (player.money < cost) return false;
 
+    // Add limit to production queue
+    if (building.productionQueue.length >= 5) return false;
+
     player.money -= cost;
-
-    // Find a free spawn tile around the building
-    const spawnTile = this.findFreeSpawnTile(building.tile, building.type);
-    
-    if (!spawnTile) {
-      // Refund if no space
-      player.money += cost;
-      return false;
-    }
-
-    const unit: UnitState = {
-      id: generateEntityId(),
-      type: unitType,
-      tile: spawnTile,
-      moveProgress: 0,
-      ownerId: playerId,
-      health,
-      maxHealth: health,
-      visionRadius,
-      // Initialize harvester state for harvesters
-      ...(unitType === 'harvester' ? {
-        harvesterState: {
-          isHarvesting: false,
-          carryingAmount: 0,
-          returningToBase: false,
-        }
-      } : {}),
-    };
-    this.state.units.set(unit.id, unit);
+    building.productionQueue.push(unitType);
 
     return true;
   }
@@ -684,6 +663,8 @@ export class Game {
       player.money += GAME_CONSTANTS.PASSIVE_INCOME / (GAME_CONSTANTS.TICK_RATE * 60);
     }
 
+    this.processProduction();
+
     // Move units toward their targets
     const tickSeconds = GAME_CONSTANTS.TICK_MS / 1000; // 0.05 seconds per tick
     
@@ -752,6 +733,67 @@ export class Game {
 
     // Process combat - attacks, damage, death
     this.processCombat();
+  }
+
+  private processProduction(): void {
+    for (const building of this.state.buildings.values()) {
+      if (building.productionQueue.length === 0) continue;
+
+      building.productionTimer += GAME_CONSTANTS.TICK_MS;
+      const unitType = building.productionQueue[0];
+
+      let trainTime = 5000;
+      let health = 100;
+      let visionRadius = 5;
+
+      switch (unitType) {
+        case 'soldier':
+          trainTime = GAME_CONSTANTS.SOLDIER.trainTime;
+          health = GAME_CONSTANTS.SOLDIER.health;
+          visionRadius = GAME_CONSTANTS.SOLDIER.visionRadius;
+          break;
+        case 'tank':
+          trainTime = GAME_CONSTANTS.TANK.trainTime;
+          health = GAME_CONSTANTS.TANK.health;
+          visionRadius = GAME_CONSTANTS.TANK.visionRadius;
+          break;
+        case 'harvester':
+          trainTime = GAME_CONSTANTS.HARVESTER.trainTime;
+          health = GAME_CONSTANTS.HARVESTER.health;
+          visionRadius = GAME_CONSTANTS.HARVESTER.visionRadius;
+          break;
+      }
+
+      if (building.productionTimer >= trainTime) {
+        const spawnTile = this.findFreeSpawnTile(building.tile, building.type);
+
+        // Wait if there's no space, but don't cancel production
+        if (spawnTile) {
+          const unit: UnitState = {
+            id: generateEntityId(),
+            type: unitType,
+            tile: spawnTile,
+            moveProgress: 0,
+            ownerId: building.ownerId,
+            health,
+            maxHealth: health,
+            visionRadius,
+            ...(unitType === 'harvester' ? {
+              harvesterState: {
+                isHarvesting: false,
+                carryingAmount: 0,
+                returningToBase: false,
+              }
+            } : {}),
+          };
+          this.state.units.set(unit.id, unit);
+
+          building.productionQueue.shift();
+          building.productionTimer = 0;
+          console.log(`🏭 ${unitType} trained at ${building.type} (${building.id})`);
+        }
+      }
+    }
   }
 
   private processHarvesters(): void {

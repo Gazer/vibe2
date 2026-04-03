@@ -1279,7 +1279,10 @@ export class Renderer {
       let serverX = entity.serverTile.x + 0.5;
       let serverY = entity.serverTile.y + 0.5;
       
-      if (entity.serverTargetTile && entity.serverMoveProgress > 0) {
+      if (entity.serverTargetTile) {
+        // Predict movement locally between server ticks to avoid stuttering
+        entity.serverMoveProgress += entity.speed * deltaTime;
+
         const dx = Math.sign(entity.serverTargetTile.x - entity.serverTile.x);
         const dy = Math.sign(entity.serverTargetTile.y - entity.serverTile.y);
         
@@ -1291,8 +1294,6 @@ export class Renderer {
         serverY += dy * normalizedProgress;
         
         // Calculate target angle from movement direction
-        // Model faces -Z at rotation.y=0. Three.js rotation.y is CCW from above.
-        // To face direction (worldX, worldZ) = (dx, dy): atan2(-dirX, -dirZ)
         entity.targetAngle = Math.atan2(-dx, -dy);
       }
       

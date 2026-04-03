@@ -61,6 +61,8 @@ export type BuildingState = {
   health: number;
   maxHealth: number;
   visionRadius: number;
+  productionQueue: EntityType[];
+  productionTimer: number; // elapsed time in ms
 };
 
 // Resource node
@@ -171,6 +173,7 @@ export const GAME_CONSTANTS = {
     harvestTime: 10000, // 10 seconds to fully load (ms)
     unloadTime: 5000,   // 5 seconds to unload at base (ms)
     visionRadius: 3,
+    trainTime: 5000,
   },
   
   // Building stats

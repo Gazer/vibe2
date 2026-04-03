@@ -600,7 +600,7 @@ export class InputHandler {
   // Called from main to update button states based on money
   updateBuildingPanelState(): void {
     const actionsContainer = document.getElementById('building-actions');
-    if (!actionsContainer || !this.selectedBuildingType) return;
+    if (!actionsContainer || !this.selectedBuildingType || !this.selectedBuildingId) return;
     
     const actions = BUILDING_ACTIONS[this.selectedBuildingType] || [];
     const buttons = actionsContainer.querySelectorAll('.action-btn');
@@ -610,6 +610,50 @@ export class InputHandler {
         (btn as HTMLButtonElement).disabled = this.game.getMoney() < actions[index].cost;
       }
     });
+
+    const building = this.game.getBuilding(this.selectedBuildingId);
+    const queueContainer = document.getElementById('building-production-queue');
+    const queueList = document.getElementById('building-queue-list');
+    const progressBarContainer = document.getElementById('building-progress-bar-container');
+    const progressFill = document.getElementById('building-progress-fill');
+
+    if (building && queueContainer && queueList && progressBarContainer && progressFill) {
+      if (building.productionQueue && building.productionQueue.length > 0) {
+        queueContainer.style.display = 'block';
+        progressBarContainer.style.display = 'block';
+
+        // Only recreate DOM if the queue length or contents changed
+        const currentQueueState = building.productionQueue.join(',');
+        if (queueList.getAttribute('data-last-queue') !== currentQueueState) {
+          queueList.innerHTML = '';
+          for (let i = 0; i < building.productionQueue.length; i++) {
+            const uType = building.productionQueue[i];
+            const iconMap: Record<string, string> = { soldier: '🎖️', tank: '🛡️', harvester: '🚜' };
+            const el = document.createElement('div');
+            el.style.background = i === 0 ? 'rgba(52, 152, 219, 0.4)' : 'rgba(0,0,0,0.5)';
+            el.style.padding = '4px 8px';
+            el.style.borderRadius = '4px';
+            el.style.border = i === 0 ? '1px solid #3498db' : '1px solid rgba(255,255,255,0.2)';
+            el.textContent = iconMap[uType] || '❓';
+            queueList.appendChild(el);
+          }
+          queueList.setAttribute('data-last-queue', currentQueueState);
+        }
+
+        const activeUnitType = building.productionQueue[0];
+        let totalTime = 5000;
+        if (activeUnitType === 'soldier') totalTime = GAME_CONSTANTS.SOLDIER.trainTime;
+        else if (activeUnitType === 'tank') totalTime = GAME_CONSTANTS.TANK.trainTime;
+        else if (activeUnitType === 'harvester') totalTime = GAME_CONSTANTS.HARVESTER.trainTime;
+
+        const progressPercent = Math.min(100, Math.max(0, (building.productionTimer / totalTime) * 100));
+        progressFill.style.width = `${progressPercent}%`;
+      } else {
+        queueContainer.style.display = 'none';
+        progressBarContainer.style.display = 'none';
+        progressFill.style.width = '0%';
+      }
+    }
   }
 
   // Called from main to update unit info panel in real-time
