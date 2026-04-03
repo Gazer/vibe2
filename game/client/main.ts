@@ -6,12 +6,14 @@ import { NetworkClient } from './net';
 import { Renderer } from './renderer';
 import { InputHandler } from './input';
 import { GameClient } from './game';
+import { Minimap } from './minimap';
 
 // Game instances
 let renderer: Renderer;
 let network: NetworkClient;
 let input: InputHandler;
 let game: GameClient;
+let minimap: Minimap;
 
 // Timing
 let lastTime = 0;
@@ -32,8 +34,28 @@ function init(): void {
   // Initialize renderer
   renderer = new Renderer(container);
 
+  // Initialize minimap
+  minimap = new Minimap();
+  
+  // Connect minimap to renderer for camera control
+  minimap.setCameraMoveCallback((x, y) => {
+    renderer.setCameraTarget(x, y);
+  });
+
+  // Game loop - check minimap mouse state for camera panning
+  setInterval(() => {
+    renderer.setMouseOverMinimap(minimap.isMouseOverMinimap());
+  }, 50);
+
   // Initialize network
   network = new NetworkClient('ws://localhost:3001');
+
+  // Setup controls toggle button
+  const controlsToggle = document.getElementById('controls-toggle');
+  const controlsContent = document.getElementById('controls-content');
+  controlsToggle?.addEventListener('click', () => {
+    controlsContent?.classList.toggle('visible');
+  });
 
   // Connect to server
   network.connect(
@@ -44,12 +66,15 @@ function init(): void {
       game.setPlayerId(playerId);
       renderer.setPlayerId(playerId);
       renderer.setMapSize(mapSize.width, mapSize.height);
+      minimap.setPlayerId(playerId);
+      minimap.setMapSize(mapSize.width, mapSize.height);
       
       // Initial state update
       game.updateState(state);
       renderer.updateUnits(state.units);
       renderer.updateBuildings(state.buildings);
       renderer.updateResources(state.resources);
+      minimap.updateState(state.units, state.buildings, state.resources, state.visibility);
       
       // Update UI
       updateUI();
@@ -61,6 +86,7 @@ function init(): void {
       renderer.updateBuildings(state.buildings);
       renderer.updateResources(state.resources);
       renderer.updateVisibility(state.visibility);
+      minimap.updateState(state.units, state.buildings, state.resources, state.visibility);
       
       // Update UI
       updateUI();
@@ -80,6 +106,9 @@ function gameLoop(timestamp: number): void {
 
   // Update renderer (interpolation)
   renderer.update(deltaTime);
+
+  // Draw minimap
+  minimap.draw();
 
   // Continue loop
   requestAnimationFrame(gameLoop);

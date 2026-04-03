@@ -114,6 +114,11 @@ export class NetworkClient {
         console.log(`👋 Player ${message.playerId} left`);
         break;
 
+      case 'despawn':
+        // Entity was destroyed - handled in main.ts via game state
+        console.log(`💀 Entity ${message.entityId} destroyed`);
+        break;
+
       case 'gameOver':
         console.log(`🏆 Game over! Winner: ${message.winnerId}`);
         break;

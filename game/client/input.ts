@@ -182,6 +182,24 @@ export class InputHandler {
       
       const gridPos = this.renderer.screenToGrid(e.clientX, e.clientY);
       if (gridPos && this.selectedUnitIds.size > 0) {
+        // First check if there's an enemy unit or building at this position
+        const enemyUnitId = this.renderer.getEntityAtGrid(gridPos);
+        const enemyBuilding = this.renderer.getBuildingAtGrid(gridPos);
+        
+        // Check if clicking on enemy unit
+        if (enemyUnitId && !this.game.isOwnUnit(enemyUnitId)) {
+          // Attack the enemy unit
+          this.handleAttackCommand(enemyUnitId);
+          return;
+        }
+        
+        // Check if clicking on enemy building
+        if (enemyBuilding && !this.game.isOwnBuilding(enemyBuilding.id)) {
+          // Attack the enemy building
+          this.handleAttackCommand(enemyBuilding.id);
+          return;
+        }
+        
         // Check if we have a harvester selected and clicked on a resource
         const resourceId = this.renderer.getResourceAtGrid(gridPos);
         
@@ -386,6 +404,20 @@ export class InputHandler {
     }
   }
 
+  private handleAttackCommand(targetId: EntityId): void {
+    const unitIds = Array.from(this.selectedUnitIds);
+    // Filter out harvesters - they can't attack
+    const attackableUnits = unitIds.filter(id => {
+      const unit = this.game.getUnit(id);
+      return unit && unit.type !== 'harvester';
+    });
+    
+    if (attackableUnits.length > 0) {
+      this.network.attackTarget(attackableUnits, targetId);
+      console.log(`⚔️ Attacking target ${targetId} with ${attackableUnits.length} units`);
+    }
+  }
+
   private handleKeyPress(e: KeyboardEvent): void {
     switch (e.key.toLowerCase()) {
       case 's':
@@ -393,18 +425,6 @@ export class InputHandler {
         if (this.selectedUnitIds.size > 0) {
           this.network.stopUnits(Array.from(this.selectedUnitIds));
           console.log('🛑 Stopping units');
-        }
-        break;
-        
-      case 'a':
-        // Select all units
-        if (!this.buildMode) {
-          const allUnits = this.game.getOwnUnitIds();
-          this.selectedUnitIds = new Set(allUnits);
-          this.hideBuildingPanel();
-          this.selectedBuildingId = null;
-          this.updateSelectionUI();
-          console.log(`📋 Selected all ${allUnits.length} units`);
         }
         break;
         
@@ -427,6 +447,9 @@ export class InputHandler {
   }
 
   private updateSelectionUI(): void {
+    // Update renderer selection visuals
+    this.renderer.setSelection(Array.from(this.selectedUnitIds));
+    
     const selectionInfo = document.getElementById('selection-info');
     if (selectionInfo) {
       if (this.selectedBuildingId && this.selectedBuildingType) {

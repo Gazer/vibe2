@@ -24,6 +24,7 @@ import {
 export class Game {
   state: GameState;
   private playerCount = 0;
+  private despawnQueue: EntityId[] = [];
 
   constructor() {
     this.state = {
@@ -34,28 +35,62 @@ export class Game {
       mapSize: { width: GAME_CONSTANTS.MAP_WIDTH, height: GAME_CONSTANTS.MAP_HEIGHT },
     };
 
-    // Generate resource clusters
+    // Generate random resource clusters
     this.generateResources();
   }
 
   private generateResources(): void {
-    const clusters = [
-      { x: 5, y: 5 },
-      { x: 35, y: 5 },
-      { x: 5, y: 25 },
-      { x: 35, y: 25 },
-      { x: 20, y: 15 },
-    ];
-
+    const numClusters = 6;
+    const clusters: GridPos[] = [];
+    const margin = 5;
+    const minClusterDistance = 8;
+    
+    // Always place one cluster near center
+    clusters.push({ x: 20, y: 15 });
+    
+    // Generate random clusters
+    for (let i = 1; i < numClusters; i++) {
+      let attempts = 0;
+      let validPosition = false;
+      let clusterPos: GridPos = { x: 0, y: 0 };
+      
+      while (!validPosition && attempts < 100) {
+        clusterPos = {
+          x: margin + Math.floor(Math.random() * (this.state.mapSize.width - margin * 2)),
+          y: margin + Math.floor(Math.random() * (this.state.mapSize.height - margin * 2)),
+        };
+        
+        // Check distance from other clusters
+        validPosition = true;
+        for (const existing of clusters) {
+          const dist = Math.max(Math.abs(clusterPos.x - existing.x), Math.abs(clusterPos.y - existing.y));
+          if (dist < minClusterDistance) {
+            validPosition = false;
+            break;
+          }
+        }
+        attempts++;
+      }
+      
+      if (validPosition) {
+        clusters.push(clusterPos);
+      }
+    }
+    
     for (const cluster of clusters) {
       for (let dx = -1; dx <= 1; dx++) {
         for (let dy = -1; dy <= 1; dy++) {
-          const resource: ResourceState = {
-            id: generateEntityId(),
-            tile: { x: cluster.x + dx, y: cluster.y + dy },
-            amount: GAME_CONSTANTS.RESOURCE_PER_POINT, // 10 gold per point
-          };
-          this.state.resources.set(resource.id, resource);
+          const tile = { x: cluster.x + dx, y: cluster.y + dy };
+          // Only add if within bounds
+          if (tile.x >= 0 && tile.x < this.state.mapSize.width &&
+              tile.y >= 0 && tile.y < this.state.mapSize.height) {
+            const resource: ResourceState = {
+              id: generateEntityId(),
+              tile,
+              amount: GAME_CONSTANTS.RESOURCE_PER_POINT,
+            };
+            this.state.resources.set(resource.id, resource);
+          }
         }
       }
     }
@@ -72,14 +107,13 @@ export class Game {
     };
     this.state.players.set(playerId, player);
 
-    // Spawn base at different positions based on player count
-    const basePositions = [
-      { x: 2, y: 2 },
-      { x: 37, y: 27 },
-      { x: 2, y: 27 },
-      { x: 37, y: 2 },
-    ];
-    const basePos = basePositions[(this.playerCount - 1) % basePositions.length];
+    // Find random spawn position far from resources and other bases
+    const basePos = this.findRandomBasePosition();
+    
+    if (!basePos) {
+      console.log(`⚠️ Could not find base position for player ${playerId}`);
+      return;
+    }
 
     const base: BuildingState = {
       id: generateEntityId(),
@@ -92,12 +126,22 @@ export class Game {
     };
     this.state.buildings.set(base.id, base);
 
-    // Spawn initial units
+    // Spawn initial units using findFreeSpawnTile
     for (let i = 0; i < 3; i++) {
+      const spawnTile = this.findFreeSpawnTile(base.tile, 'base');
+      
+      // Fallback: try to find any free tile around base
+      const finalTile = spawnTile || this.findAnyFreeTileNear(base.tile);
+      
+      if (!finalTile) {
+        console.log(`⚠️ Could not find spawn tile for player ${playerId}`);
+        continue;
+      }
+
       const soldier: UnitState = {
         id: generateEntityId(),
         type: 'soldier',
-        tile: { x: basePos.x + 2 + i, y: basePos.y + 1 },
+        tile: finalTile,
         moveProgress: 0,
         ownerId: playerId,
         health: GAME_CONSTANTS.SOLDIER.health,
@@ -106,6 +150,67 @@ export class Game {
       };
       this.state.units.set(soldier.id, soldier);
     }
+  }
+
+  // Find any free tile near a position (fallback)
+  private findAnyFreeTileNear(tile: GridPos): GridPos | null {
+    for (let r = 1; r <= 10; r++) {
+      for (let dx = -r; dx <= r; dx++) {
+        for (let dy = -r; dy <= r; dy++) {
+          const t = { x: tile.x + dx, y: tile.y + dy };
+          if (t.x >= 0 && t.x < this.state.mapSize.width &&
+              t.y >= 0 && t.y < this.state.mapSize.height &&
+              this.isTileFree(t)) {
+            return t;
+          }
+        }
+      }
+    }
+    return null;
+  }
+
+  // Find random base position far from resources and other bases
+  private findRandomBasePosition(): GridPos | null {
+    const margin = 3;
+    const minDistFromResources = 5;
+    const minDistFromBases = 12;
+    const attempts = 200;
+    
+    for (let i = 0; i < attempts; i++) {
+      const pos = {
+        x: margin + Math.floor(Math.random() * (this.state.mapSize.width - margin * 2)),
+        y: margin + Math.floor(Math.random() * (this.state.mapSize.height - margin * 2)),
+      };
+      
+      // Check distance from resources
+      let tooCloseToResource = false;
+      for (const resource of this.state.resources.values()) {
+        const dist = Math.max(Math.abs(pos.x - resource.tile.x), Math.abs(pos.y - resource.tile.y));
+        if (dist < minDistFromResources) {
+          tooCloseToResource = true;
+          break;
+        }
+      }
+      if (tooCloseToResource) continue;
+      
+      // Check distance from existing bases
+      let tooCloseToBase = false;
+      for (const building of this.state.buildings.values()) {
+        if (building.type === 'base') {
+          const dist = Math.max(Math.abs(pos.x - building.tile.x), Math.abs(pos.y - building.tile.y));
+          if (dist < minDistFromBases) {
+            tooCloseToBase = true;
+            break;
+          }
+        }
+      }
+      if (tooCloseToBase) continue;
+      
+      return pos;
+    }
+    
+    // Fallback: return any free tile
+    return this.findAnyFreeTileNear({ x: 10, y: 10 });
   }
 
   removePlayer(playerId: PlayerId): void {
@@ -470,6 +575,12 @@ export class Game {
         y: buildingTile.y + offset.y,
       };
       
+      // Check bounds first
+      if (tile.x < 0 || tile.x >= this.state.mapSize.width ||
+          tile.y < 0 || tile.y >= this.state.mapSize.height) {
+        continue;
+      }
+      
       if (this.isTileFree(tile)) {
         return tile;
       }
@@ -639,7 +750,8 @@ export class Game {
     // Process harvesters
     this.processHarvesters();
 
-    // TODO: Auto-attack logic
+    // Process combat - attacks, damage, death
+    this.processCombat();
   }
 
   private processHarvesters(): void {
@@ -863,6 +975,160 @@ export class Game {
       }
     }
     return null;
+  }
+
+  private broadcastDespawn(entityId: EntityId): void {
+    this.despawnQueue.push(entityId);
+  }
+
+  getAndClearDespawnQueue(): EntityId[] {
+    const ids = [...this.despawnQueue];
+    this.despawnQueue = [];
+    return ids;
+  }
+
+  private processCombat(): void {
+    const now = Date.now();
+    
+    // First pass: process attacks from units with combat state
+    for (const unit of this.state.units.values()) {
+      if (!unit.combatState?.isAttacking) continue;
+      
+      const targetId = unit.combatState.attackTargetId;
+      if (!targetId) continue;
+      
+      let targetUnit = this.state.units.get(targetId);
+      let targetBuilding = this.state.buildings.get(targetId);
+      
+      if (!targetUnit && !targetBuilding) {
+        unit.combatState.isAttacking = false;
+        unit.combatState.attackTargetId = undefined;
+        unit.combatState.attackTargetType = undefined;
+        continue;
+      }
+      
+      const targetTile = targetUnit ? targetUnit.tile : targetBuilding!.tile;
+      const dist = gridDistance(unit.tile, targetTile);
+      const range = this.getUnitRange(unit.type);
+      
+      if (dist > range) {
+        unit.targetTile = { ...targetTile };
+      } else {
+        const cooldown = this.getUnitAttackCooldown(unit.type);
+        const lastAttack = unit.combatState.lastAttackTick || 0;
+        
+        if (now - lastAttack >= cooldown) {
+          const damage = this.getUnitDamage(unit.type);
+          
+          if (targetUnit) {
+            targetUnit.health -= damage;
+            console.log(`⚔️ ${unit.type} attacks ${targetUnit.type} for ${damage} damage. Target HP: ${targetUnit.health}`);
+          } else if (targetBuilding) {
+            targetBuilding.health -= damage;
+            console.log(`⚔️ ${unit.type} attacks ${targetBuilding.type} for ${damage} damage. Building HP: ${targetBuilding.health}`);
+          }
+          
+          unit.combatState.lastAttackTick = now;
+        }
+        
+        unit.targetTile = undefined;
+        unit.moveProgress = 0;
+      }
+    }
+    
+    // Second pass: remove dead units and buildings
+    const deadUnitIds: EntityId[] = [];
+    for (const [id, unit] of this.state.units) {
+      if (unit.health <= 0) {
+        deadUnitIds.push(id);
+      }
+    }
+    for (const id of deadUnitIds) {
+      console.log(`💀 Unit ${id} destroyed`);
+      this.state.units.delete(id);
+      this.broadcastDespawn(id);
+    }
+    
+    const deadBuildingIds: EntityId[] = [];
+    for (const [id, building] of this.state.buildings) {
+      if (building.health <= 0) {
+        deadBuildingIds.push(id);
+      }
+    }
+    for (const id of deadBuildingIds) {
+      const building = this.state.buildings.get(id);
+      console.log(`💀 Building ${building?.type} (${id}) destroyed`);
+      this.state.buildings.delete(id);
+      this.broadcastDespawn(id);
+      
+      if (building?.type === 'base') {
+        this.checkWinCondition(building.ownerId);
+      }
+    }
+    
+    // Third pass: auto-attack nearby enemies
+    for (const unit of this.state.units.values()) {
+      if (unit.type === 'harvester') continue;
+      if (unit.combatState?.isAttacking) continue;
+      if (unit.targetTile) continue;
+      
+      const range = this.getUnitRange(unit.type);
+      let nearestEnemy: { id: EntityId; tile: GridPos; type: 'unit' | 'building' } | null = null;
+      let nearestDist = Infinity;
+      
+      for (const other of this.state.units.values()) {
+        if (other.ownerId === unit.ownerId) continue;
+        const dist = gridDistance(unit.tile, other.tile);
+        if (dist <= range && dist < nearestDist) {
+          nearestDist = dist;
+          nearestEnemy = { id: other.id, tile: other.tile, type: 'unit' };
+        }
+      }
+      
+      for (const building of this.state.buildings.values()) {
+        if (building.ownerId === unit.ownerId) continue;
+        const dist = gridDistance(unit.tile, building.tile);
+        if (dist <= range && dist < nearestDist) {
+          nearestDist = dist;
+          nearestEnemy = { id: building.id, tile: building.tile, type: 'building' };
+        }
+      }
+      
+      if (nearestEnemy) {
+        unit.combatState = {
+          attackTargetId: nearestEnemy.id,
+          attackTargetType: nearestEnemy.type,
+          isAttacking: true,
+          lastAttackTick: now,
+        };
+        console.log(`🤖 Unit ${unit.id} auto-attacking ${nearestEnemy.type} ${nearestEnemy.id}`);
+      }
+    }
+  }
+  
+  private checkWinCondition(deadBaseOwnerId: PlayerId): void {
+    const playerIds = Array.from(this.state.players.keys());
+    
+    let winnerId: PlayerId | null = null;
+    for (const playerId of playerIds) {
+      if (playerId !== deadBaseOwnerId) {
+        let hasBase = false;
+        for (const building of this.state.buildings.values()) {
+          if (building.ownerId === playerId && building.type === 'base') {
+            hasBase = true;
+            break;
+          }
+        }
+        if (hasBase) {
+          winnerId = playerId;
+          break;
+        }
+      }
+    }
+    
+    if (winnerId) {
+      console.log(`🏆 GAME OVER! Player ${winnerId} wins!`);
+    }
   }
 
   getVisibleStateForPlayer(playerId: PlayerId): VisibleGameState {

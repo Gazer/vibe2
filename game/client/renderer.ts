@@ -28,12 +28,22 @@ interface RenderEntity {
   displayX: number;
   displayY: number;
   // Rotation
-  currentAngle: number; // current Y rotation in radians
-  targetAngle: number;  // target Y rotation
+  currentAngle: number;
+  targetAngle: number;
   // Unit info
   speed: number;
   ownerId: PlayerId;
   type: string;
+  // Health bar
+  healthBar?: THREE.Group;
+  currentHealth: number;
+  maxHealth: number;
+  // Attack tracking
+  lastAttackTick?: number;
+  combatTargetId?: EntityId;
+  // Selection ring
+  selectionRing?: THREE.Mesh;
+  isSelected: boolean;
 }
 
 interface RenderBuilding {
@@ -46,6 +56,14 @@ interface RenderBuilding {
 interface RenderResource {
   group: THREE.Group;
   tile: GridPos;
+}
+
+interface Projectile {
+  mesh: THREE.Mesh;
+  startPos: THREE.Vector3;
+  targetPos: THREE.Vector3;
+  progress: number;
+  speed: number;
 }
 
 // ============================================
@@ -550,6 +568,26 @@ function createFactoryModel(teamColor: number): THREE.Group {
   return group;
 }
 
+function createHealthBar(): THREE.Group {
+  const group = new THREE.Group();
+  
+  // Background (red)
+  const bgGeo = new THREE.PlaneGeometry(0.4, 0.06);
+  const bgMat = new THREE.MeshBasicMaterial({ color: 0xcc0000 });
+  const bg = new THREE.Mesh(bgGeo, bgMat);
+  bg.position.set(0, 0.8, 0);
+  group.add(bg);
+  
+  // Foreground (green)
+  const fgGeo = new THREE.PlaneGeometry(0.38, 0.04);
+  const fgMat = new THREE.MeshBasicMaterial({ color: 0x00cc00 });
+  const fg = new THREE.Mesh(fgGeo, fgMat);
+  fg.position.set(0, 0.8, 0.001);
+  group.add(fg);
+  
+  return group;
+}
+
 function createResourceModel(): THREE.Group {
   const group = new THREE.Group();
 
@@ -612,7 +650,7 @@ function createResourceModel(): THREE.Group {
 
 export class Renderer {
   private scene: THREE.Scene;
-  private camera: THREE.OrthographicCamera;
+  private camera: THREE.PerspectiveCamera;
   private renderer: THREE.WebGLRenderer;
   
   private entities = new Map<EntityId, RenderEntity>();
@@ -627,31 +665,44 @@ export class Renderer {
   private mapSize = { width: 40, height: 30 };
   private myPlayerId: PlayerId = '';
   
+  // Mouse tracking for edge panning
+  private mouseInWindow = true;
+  private isMouseOverMinimap = false;
+  
   // Camera panning
   private cameraTarget = { x: 20, z: 15 };
   private mouseScreenPos = { x: 0.5, y: 0.5 };
   private panSpeed = 20;
   private edgeThreshold = 0.15;
   
+  // Keyboard panning
+  private keysPressed: Set<string>;
+  
   // Materials for fog of war
   private fogMaterialUnexplored!: THREE.MeshBasicMaterial;
   private fogMaterialExplored!: THREE.MeshBasicMaterial;
   
+  // Projectiles
+  private projectiles: Projectile[] = [];
+  
+  // Camera perspective settings
+  private cameraHeight = 18;
+  private cameraAngle = 55; // degrees from horizontal
+  
   constructor(private container: HTMLElement) {
+    // Load discovered tiles from localStorage
+    this.loadDiscoveredTiles();
+    
     // Scene
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x1a1a2e);
     
-    // Camera (orthographic for top-down view)
+    // Camera (perspective for RTS-style angled view)
     const aspect = window.innerWidth / window.innerHeight;
-    const viewSize = 10;
-    this.camera = new THREE.OrthographicCamera(
-      -viewSize * aspect, viewSize * aspect,
-      viewSize, -viewSize,
-      0.1, 1000
-    );
-    this.camera.position.set(20, 50, 20);
-    this.camera.lookAt(20, 0, 15);
+    this.camera = new THREE.PerspectiveCamera(45, aspect, 0.1, 200);
+    this.cameraHeight = 18;
+    this.cameraAngle = 55;
+    this.updateCameraPosition();
     
     // Renderer
     this.renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -702,7 +753,29 @@ export class Renderer {
     window.addEventListener('mousemove', (e) => {
       this.mouseScreenPos.x = e.clientX / window.innerWidth;
       this.mouseScreenPos.y = e.clientY / window.innerHeight;
+      this.mouseInWindow = true;
     });
+    
+    // Stop panning when mouse leaves the window
+    document.addEventListener('mouseleave', () => {
+      this.mouseInWindow = false;
+    });
+    document.addEventListener('mouseenter', () => {
+      this.mouseInWindow = true;
+    });
+    
+    // Keyboard navigation (arrow keys + WASD)
+    const keysPressed = new Set<string>();
+    document.addEventListener('keydown', (e) => {
+      if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'w', 'a', 's', 'd', 'W', 'A', 'S', 'D'].includes(e.key)) {
+        keysPressed.add(e.key.toLowerCase());
+        e.preventDefault();
+      }
+    });
+    document.addEventListener('keyup', (e) => {
+      keysPressed.delete(e.key.toLowerCase());
+    });
+    this.keysPressed = keysPressed;
   }
 
   private createGrid(): void {
@@ -824,6 +897,10 @@ export class Renderer {
         
         this.scene.add(group);
         
+        // Create health bar
+        const healthBar = createHealthBar();
+        group.add(healthBar);
+        
         entity = {
           group,
           serverTile: { ...unit.tile },
@@ -836,14 +913,83 @@ export class Renderer {
           speed,
           ownerId: unit.ownerId,
           type: unit.type,
+          healthBar,
+          currentHealth: unit.health,
+          maxHealth: unit.maxHealth,
+          lastAttackTick: unit.combatState?.lastAttackTick,
+          combatTargetId: unit.combatState?.attackTargetId,
+          isSelected: false,
         };
         this.entities.set(unit.id, entity);
       } else {
+        // Check for attack to spawn projectile
+        if (unit.combatState?.isAttacking && unit.combatState.attackTargetId) {
+          const prevEntity = this.entities.get(unit.id);
+          const prevAttackTick = prevEntity?.lastAttackTick;
+          const currentAttackTick = unit.combatState.lastAttackTick;
+          
+          if (currentAttackTick && currentAttackTick !== prevAttackTick) {
+            const targetUnit = this.entities.get(unit.combatState.attackTargetId);
+            const targetBuilding = this.buildingsData.get(unit.combatState.attackTargetId);
+            
+            let targetX = 0, targetY = 0;
+            
+            if (targetUnit) {
+              targetX = targetUnit.serverTile.x;
+              targetY = targetUnit.serverTile.y;
+              this.spawnProjectile(
+                entity.serverTile.x,
+                entity.serverTile.y,
+                targetX,
+                targetY
+              );
+            } else if (targetBuilding) {
+              targetX = targetBuilding.tile.x;
+              targetY = targetBuilding.tile.y;
+              this.spawnProjectile(
+                entity.serverTile.x,
+                entity.serverTile.y,
+                targetX,
+                targetY
+              );
+            }
+            
+            // Rotate toward attack target
+            if (targetX !== 0 || targetY !== 0) {
+              const dx = targetX - entity.serverTile.x;
+              const dy = targetY - entity.serverTile.y;
+              entity.targetAngle = Math.atan2(-dx, -dy);
+            }
+          } else if (unit.combatState?.isAttacking && unit.combatState.attackTargetId) {
+            // Already attacking - keep facing target
+            const targetUnit = this.entities.get(unit.combatState.attackTargetId);
+            const targetBuilding = this.buildingsData.get(unit.combatState.attackTargetId);
+            
+            if (targetUnit) {
+              const dx = targetUnit.serverTile.x - entity.serverTile.x;
+              const dy = targetUnit.serverTile.y - entity.serverTile.y;
+              entity.targetAngle = Math.atan2(-dx, -dy);
+            } else if (targetBuilding) {
+              const dx = targetBuilding.tile.x - entity.serverTile.x;
+              const dy = targetBuilding.tile.y - entity.serverTile.y;
+              entity.targetAngle = Math.atan2(-dx, -dy);
+            }
+          }
+        }
+        
         // Update server state
         entity.serverTile = { ...unit.tile };
         entity.serverTargetTile = unit.targetTile ? { ...unit.targetTile } : undefined;
         entity.serverMoveProgress = unit.moveProgress;
         entity.speed = speed;
+        
+        // Update health
+        entity.currentHealth = unit.health;
+        entity.maxHealth = unit.maxHealth;
+        
+        // Update combat tracking
+        entity.lastAttackTick = unit.combatState?.lastAttackTick;
+        entity.combatTargetId = unit.combatState?.attackTargetId;
       }
     }
   }
@@ -928,18 +1074,87 @@ export class Renderer {
   }
 
   updateVisibility(visibility: Record<string, TileVisibility>): void {
+    let newDiscovery = false;
+    
     for (const [key, fogTile] of this.fogTiles) {
       const tileVisibility = visibility[key];
       
       if (tileVisibility?.visible) {
         fogTile.visible = false;
-        this.discoveredTiles.add(key);
+        if (!this.discoveredTiles.has(key)) {
+          this.discoveredTiles.add(key);
+          newDiscovery = true;
+        }
       } else if (this.discoveredTiles.has(key)) {
         fogTile.visible = true;
         fogTile.material = this.fogMaterialExplored;
       } else {
         fogTile.visible = true;
         fogTile.material = this.fogMaterialUnexplored;
+      }
+    }
+    
+    // Save to localStorage when new tiles are discovered
+    if (newDiscovery) {
+      this.saveDiscoveredTiles();
+    }
+  }
+
+  // Save discovered tiles to localStorage
+  private saveDiscoveredTiles(): void {
+    try {
+      localStorage.setItem('rts_discovered_tiles', JSON.stringify([...this.discoveredTiles]));
+    } catch (e) {
+      console.warn('Could not save discovered tiles:', e);
+    }
+  }
+
+  // Load discovered tiles from localStorage
+  private loadDiscoveredTiles(): void {
+    try {
+      const stored = localStorage.getItem('rts_discovered_tiles');
+      if (stored) {
+        const tiles = JSON.parse(stored);
+        this.discoveredTiles = new Set(tiles);
+        console.log(`📍 Loaded ${tiles.length} discovered tiles`);
+      }
+    } catch (e) {
+      console.warn('Could not load discovered tiles:', e);
+      this.discoveredTiles = new Set();
+    }
+  }
+
+  setSelection(entityIds: EntityId[]): void {
+    // Clear all selections first
+    for (const entity of this.entities.values()) {
+      if (entity.isSelected) {
+        entity.isSelected = false;
+        if (entity.selectionRing) {
+          entity.group.remove(entity.selectionRing);
+          entity.selectionRing = undefined;
+        }
+      }
+    }
+    
+    // Set new selections
+    for (const id of entityIds) {
+      const entity = this.entities.get(id);
+      if (entity) {
+        entity.isSelected = true;
+        
+        // Create yellow selection ring
+        const ringGeo = new THREE.RingGeometry(0.35, 0.45, 16);
+        const ringMat = new THREE.MeshBasicMaterial({ 
+          color: 0xffff00, 
+          side: THREE.DoubleSide,
+          transparent: true,
+          opacity: 0.8
+        });
+        const ring = new THREE.Mesh(ringGeo, ringMat);
+        ring.rotation.x = -Math.PI / 2;
+        ring.position.y = 0.02;
+        entity.group.add(ring);
+        entity.selectionRing = ring;
       }
     }
   }
@@ -955,6 +1170,19 @@ export class Renderer {
     if (this.selectionBox) {
       this.selectionBox.visible = false;
     }
+  }
+
+  // Update camera position based on target and angle
+  private updateCameraPosition(): void {
+    const angleRad = this.cameraAngle * Math.PI / 180;
+    const offsetZ = this.cameraHeight / Math.tan(angleRad);
+    
+    this.camera.position.set(
+      this.cameraTarget.x,
+      this.cameraHeight,
+      this.cameraTarget.z + offsetZ
+    );
+    this.camera.lookAt(this.cameraTarget.x, 0, this.cameraTarget.z);
   }
 
   // Camera edge panning - direct world X/Z mapping
@@ -984,36 +1212,67 @@ export class Renderer {
     this.cameraTarget.x += panX * speed;
     this.cameraTarget.z += panZ * speed;
     
-    // Clamp to map bounds (center if viewport is larger than map)
-    const aspect = window.innerWidth / window.innerHeight;
-    const viewSize = 10;
-    const halfWidth = viewSize * aspect;
-    const halfHeight = viewSize;
+    // Clamp to map bounds with some margin
+    const margin = 3;
+    this.cameraTarget.x = Math.max(margin, Math.min(this.mapSize.width - margin, this.cameraTarget.x));
+    this.cameraTarget.z = Math.max(margin, Math.min(this.mapSize.height - margin, this.cameraTarget.z));
     
-    const minX = halfWidth;
-    const maxX = this.mapSize.width - halfWidth;
-    const minZ = halfHeight;
-    const maxZ = this.mapSize.height - halfHeight;
+    this.updateCameraPosition();
+  }
+
+  // Camera keyboard panning (WASD + arrows)
+  private updateKeyboardPanning(deltaTime: number): void {
+    if (!this.keysPressed) return;
     
-    if (minX >= maxX) {
-      this.cameraTarget.x = this.mapSize.width / 2;
-    } else {
-      this.cameraTarget.x = Math.max(minX, Math.min(maxX, this.cameraTarget.x));
+    let panX = 0;
+    let panZ = 0;
+    
+    // Arrow keys or WASD
+    if (this.keysPressed.has('w') || this.keysPressed.has('arrowup')) {
+      panZ = -1;
+    }
+    if (this.keysPressed.has('s') || this.keysPressed.has('arrowdown')) {
+      panZ = 1;
+    }
+    if (this.keysPressed.has('a') || this.keysPressed.has('arrowleft')) {
+      panX = -1;
+    }
+    if (this.keysPressed.has('d') || this.keysPressed.has('arrowright')) {
+      panX = 1;
     }
     
-    if (minZ >= maxZ) {
-      this.cameraTarget.z = this.mapSize.height / 2;
-    } else {
-      this.cameraTarget.z = Math.max(minZ, Math.min(maxZ, this.cameraTarget.z));
-    }
+    if (panX === 0 && panZ === 0) return;
     
-    this.camera.position.set(this.cameraTarget.x, 50, this.cameraTarget.z + 5);
-    this.camera.lookAt(this.cameraTarget.x, 0, this.cameraTarget.z);
+    const speed = this.panSpeed * deltaTime;
+    this.cameraTarget.x += panX * speed;
+    this.cameraTarget.z += panZ * speed;
+    
+    // Clamp to map bounds with some margin
+    const margin = 3;
+    this.cameraTarget.x = Math.max(margin, Math.min(this.mapSize.width - margin, this.cameraTarget.x));
+    this.cameraTarget.z = Math.max(margin, Math.min(this.mapSize.height - margin, this.cameraTarget.z));
+    
+    this.updateCameraPosition();
+  }
+
+  setCameraTarget(x: number, y: number): void {
+    this.cameraTarget.x = x;
+    this.cameraTarget.z = y;
+    this.updateCameraPosition();
+  }
+
+  setMouseOverMinimap(value: boolean): void {
+    this.isMouseOverMinimap = value;
   }
 
   update(deltaTime: number): void {
     // --- Camera edge panning ---
-    this.updateCameraPanning(deltaTime);
+    if (!this.isMouseOverMinimap && this.mouseInWindow) {
+      this.updateCameraPanning(deltaTime);
+    }
+    
+    // --- Camera keyboard panning (WASD + arrows) ---
+    this.updateKeyboardPanning(deltaTime);
     
     // Interpolate entity positions smoothly toward server position
     for (const entity of this.entities.values()) {
@@ -1059,10 +1318,73 @@ export class Renderer {
       // Update group position and rotation
       entity.group.position.set(entity.displayX, 0, entity.displayY);
       entity.group.rotation.y = entity.currentAngle;
+      
+      // Update health bar
+      if (entity.healthBar) {
+        const healthPercent = Math.max(0, entity.currentHealth / entity.maxHealth);
+        const fg = entity.healthBar.children[1] as THREE.Mesh;
+        if (fg && fg.scale) {
+          fg.scale.x = healthPercent;
+          const mat = fg.material as THREE.MeshBasicMaterial;
+          if (healthPercent <= 0.25) {
+            mat.color.setHex(0xff0000);
+          } else if (healthPercent <= 0.5) {
+            mat.color.setHex(0xffff00);
+          } else {
+            mat.color.setHex(0x00cc00);
+          }
+        }
+      }
     }
+    
+    // Update projectiles
+    this.updateProjectiles(deltaTime);
     
     // Render
     this.renderer.render(this.scene, this.camera);
+  }
+
+  private updateProjectiles(deltaTime: number): void {
+    const toRemove: number[] = [];
+    
+    for (let i = 0; i < this.projectiles.length; i++) {
+      const proj = this.projectiles[i];
+      proj.progress += proj.speed * deltaTime;
+      
+      if (proj.progress >= 1) {
+        toRemove.push(i);
+        continue;
+      }
+      
+      const x = proj.startPos.x + (proj.targetPos.x - proj.startPos.x) * proj.progress;
+      const y = proj.startPos.y + (proj.targetPos.y - proj.startPos.y) * proj.progress + Math.sin(proj.progress * Math.PI) * 0.5;
+      const z = proj.startPos.z + (proj.targetPos.z - proj.startPos.z) * proj.progress;
+      
+      proj.mesh.position.set(x, y, z);
+    }
+    
+    for (let i = toRemove.length - 1; i >= 0; i--) {
+      const idx = toRemove[i];
+      this.scene.remove(this.projectiles[idx].mesh);
+      this.projectiles.splice(idx, 1);
+    }
+  }
+
+  spawnProjectile(fromX: number, fromY: number, toX: number, toY: number): void {
+    const geometry = new THREE.SphereGeometry(0.04, 4, 4);
+    const material = new THREE.MeshBasicMaterial({ color: 0xffff00 });
+    const mesh = new THREE.Mesh(geometry, material);
+    
+    mesh.position.set(fromX + 0.5, 0.3, fromY + 0.5);
+    this.scene.add(mesh);
+    
+    this.projectiles.push({
+      mesh,
+      startPos: new THREE.Vector3(fromX + 0.5, 0.3, fromY + 0.5),
+      targetPos: new THREE.Vector3(toX + 0.5, 0.3, toY + 0.5),
+      progress: 0,
+      speed: 4,
+    });
   }
 
   screenToGrid(screenX: number, screenY: number): GridPos | null {
@@ -1125,13 +1447,8 @@ export class Renderer {
 
   private onResize(): void {
     const aspect = window.innerWidth / window.innerHeight;
-    const viewSize = 10;
-    this.camera.left = -viewSize * aspect;
-    this.camera.right = viewSize * aspect;
-    this.camera.top = viewSize;
-    this.camera.bottom = -viewSize;
+    this.camera.aspect = aspect;
     this.camera.updateProjectionMatrix();
-    
     this.renderer.setSize(window.innerWidth, window.innerHeight);
   }
 

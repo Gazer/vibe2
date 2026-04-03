@@ -151,6 +151,10 @@ function handleMessage(playerId: PlayerId, message: ClientMessage): void {
     case 'harvest':
       game.startHarvesting(playerId, message.harvesterId, message.resourceId);
       break;
+      
+    case 'attack':
+      game.attackTarget(playerId, message.unitIds, message.targetId);
+      break;
   }
 }
 
@@ -174,6 +178,12 @@ function sendToPlayer(playerId: PlayerId, message: ServerMessage): void {
 setInterval(() => {
   // Update game state
   game.tick();
+  
+  // Handle despawns
+  const despawnIds = game.getAndClearDespawnQueue();
+  for (const entityId of despawnIds) {
+    broadcast({ type: 'despawn', entityId });
+  }
   
   // Send updates to all connected players (filtered by FoW)
   for (const [playerId] of players) {
