@@ -48,6 +48,16 @@ function init(): void {
   }, 50);
 
   // Initialize network
+  const lobbyUI = document.getElementById('lobby-ui');
+  const startGameBtn = document.getElementById('start-game-btn');
+  const connectedPlayersCount = document.getElementById('connected-players-count');
+
+  if (startGameBtn) {
+    startGameBtn.addEventListener('click', () => {
+      network.startGame();
+    });
+  }
+
   network = new NetworkClient('ws://localhost:3001');
 
   // Setup controls toggle button
@@ -115,6 +125,17 @@ function gameLoop(timestamp: number): void {
 }
 
 function updateUI(): void {
+  const lobbyUI = document.getElementById("lobby-ui");
+  const connectedPlayersCount = document.getElementById("connected-players-count");
+
+  if (game.getStatus() === "LOBBY") {
+    if (lobbyUI) lobbyUI.style.display = "flex";
+    if (connectedPlayersCount) {
+      connectedPlayersCount.textContent = `Connected Players: ${game.getConnectedPlayers()}`;
+    }
+  } else {
+    if (lobbyUI) lobbyUI.style.display = "none";
+  }
   // Update money display
   const moneyDisplay = document.getElementById('money-display');
   if (moneyDisplay) {

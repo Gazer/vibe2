@@ -9,10 +9,13 @@ import type {
   UnitState,
   BuildingState,
   ResourceState,
+  GameStatus,
 } from '../shared/types';
 
 export class GameClient {
   private playerId: PlayerId = '';
+  private status: GameStatus = 'LOBBY';
+  private connectedPlayers = 0;
   private units: Map<EntityId, UnitState> = new Map();
   private buildings: Map<EntityId, BuildingState> = new Map();
   private resources: Map<EntityId, ResourceState> = new Map();
@@ -26,8 +29,18 @@ export class GameClient {
     return this.playerId;
   }
 
+  getStatus(): GameStatus {
+    return this.status;
+  }
+
+  getConnectedPlayers(): number {
+    return this.connectedPlayers;
+  }
+
   updateState(state: VisibleGameState): void {
-    // Update units
+    this.status = state.status;
+    this.connectedPlayers = state.connectedPlayers;
+    
     this.units.clear();
     for (const unit of state.units) {
       this.units.set(unit.id, unit);

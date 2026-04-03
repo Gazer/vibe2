@@ -81,6 +81,7 @@ export type PlayerState = {
 
 // Full game state (server-side)
 export type GameState = {
+  status: GameStatus;
   units: Map<EntityId, UnitState>;
   buildings: Map<EntityId, BuildingState>;
   resources: Map<EntityId, ResourceState>;
@@ -95,7 +96,11 @@ export type TileVisibility = {
 };
 
 // Visible state sent to client (filtered by FoW)
+export type GameStatus = 'LOBBY' | 'PLAYING' | 'GAME_OVER';
+
 export type VisibleGameState = {
+  status: GameStatus;
+  connectedPlayers: number;
   units: UnitState[];
   buildings: BuildingState[];
   resources: ResourceState[];
@@ -122,6 +127,7 @@ export type ServerMessage =
 
 export type ClientMessage =
   | { type: 'join'; playerId?: PlayerId }
+  | { type: 'start_game' }
   | { type: 'move'; unitIds: EntityId[]; target: GridPos }
   | { type: 'attack'; unitIds: EntityId[]; targetId: EntityId }
   | { type: 'build'; buildingType: EntityType; tile: GridPos }

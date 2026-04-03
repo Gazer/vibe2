@@ -28,14 +28,13 @@ export class Game {
 
   constructor() {
     this.state = {
+      status: 'LOBBY',
       units: new Map(),
       buildings: new Map(),
       resources: new Map(),
       players: new Map(),
-      mapSize: { width: GAME_CONSTANTS.MAP_WIDTH, height: GAME_CONSTANTS.MAP_HEIGHT },
+      mapSize: { width: 40, height: 30 },
     };
-
-    // Generate random resource clusters
     this.generateResources();
   }
 
@@ -106,10 +105,25 @@ export class Game {
       color,
     };
     this.state.players.set(playerId, player);
+    console.log(`👤 Player ${playerId} added to lobby`);
+  }
 
-    // Find random spawn position far from resources and other bases
-    const basePos = this.findRandomBasePosition();
+  startGame(): void {
+    if (this.state.status !== 'LOBBY') return;
     
+    this.state.status = 'PLAYING';
+    console.log('🚀 Game starting...');
+
+    let index = 0;
+    for (const [playerId, player] of this.state.players.entries()) {
+      this.spawnPlayerBase(playerId, index);
+      index++;
+    }
+  }
+
+  spawnPlayerBase(playerId: PlayerId, index: number): void {
+    const basePos = this.getSpawnPosition(index);
+
     if (!basePos) {
       console.log(`⚠️ Could not find base position for player ${playerId}`);
       return;
@@ -198,6 +212,26 @@ export class Game {
   }
 
   // Find random base position far from resources and other bases
+  private getSpawnPosition(index: number): GridPos {
+    const margin = 5;
+    const w = this.state.mapSize.width;
+    const h = this.state.mapSize.height;
+    
+    const corners = [
+      { x: margin, y: margin },
+      { x: w - margin, y: h - margin },
+      { x: w - margin, y: margin },
+      { x: margin, y: h - margin }
+    ];
+    
+    // Fallback to random if more than 4 players
+    if (index < corners.length) {
+      return corners[index];
+    }
+    
+    return this.findRandomBasePosition() || { x: margin, y: margin };
+  }
+
   private findRandomBasePosition(): GridPos | null {
     const margin = 3;
     const minDistFromResources = 5;
@@ -1254,6 +1288,8 @@ export class Game {
     const player = this.state.players.get(playerId);
     if (!player) {
       return {
+        status: this.state.status,
+        connectedPlayers: this.state.players.size,
         units: [],
         buildings: [],
         resources: [],
@@ -1261,6 +1297,76 @@ export class Game {
         visibility: {},
       };
     }
+
+    const visibility: Record<string, TileVisibility> = {};
+
+    const ownedEntities: (UnitState | BuildingState)[] = [];
+
+    for (const unit of this.state.units.values()) {
+      if (unit.ownerId === playerId) {
+        ownedEntities.push(unit);
+      }
+    }
+
+    for (const building of this.state.buildings.values()) {
+      if (building.ownerId === playerId) {
+        ownedEntities.push(building);
+      }
+    }
+
+    for (const entity of ownedEntities) {
+      const radius = entity.visionRadius || 4;
+      const xStart = Math.max(0, entity.tile.x - radius);
+      const xEnd = Math.min(this.state.mapSize.width - 1, entity.tile.x + radius);
+      const yStart = Math.max(0, entity.tile.y - radius);
+      const yEnd = Math.min(this.state.mapSize.height - 1, entity.tile.y + radius);
+
+      for (let x = xStart; x <= xEnd; x++) {
+        for (let y = yStart; y <= yEnd; y++) {
+          const dx = x - entity.tile.x;
+          const dy = y - entity.tile.y;
+          if (dx * dx + dy * dy <= radius * radius) {
+            const key = `${x},${y}`;
+            visibility[key] = { visible: true, discovered: true };
+          }
+        }
+      }
+    }
+
+    const visibleUnits: UnitState[] = [];
+    for (const unit of this.state.units.values()) {
+      const key = `${unit.tile.x},${unit.tile.y}`;
+      if (unit.ownerId === playerId || visibility[key]?.visible) {
+        visibleUnits.push(unit);
+      }
+    }
+
+    const visibleBuildings: BuildingState[] = [];
+    for (const building of this.state.buildings.values()) {
+      const key = `${building.tile.x},${building.tile.y}`;
+      if (building.ownerId === playerId || visibility[key]?.visible) {
+        visibleBuildings.push(building);
+      }
+    }
+
+    const visibleResources: ResourceState[] = [];
+    for (const resource of this.state.resources.values()) {
+      const key = `${resource.tile.x},${resource.tile.y}`;
+      if (visibility[key]?.visible) {
+        visibleResources.push(resource);
+      }
+    }
+
+    return {
+      status: this.state.status,
+      connectedPlayers: this.state.players.size,
+      units: visibleUnits,
+      buildings: visibleBuildings,
+      resources: visibleResources,
+      player,
+      visibility,
+    };
+  }
 
     // Calculate visibility for this player
     const visibility: Record<string, TileVisibility> = {};

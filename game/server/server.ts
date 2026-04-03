@@ -122,6 +122,10 @@ function handleJoin(ws: any, requestedPlayerId?: PlayerId): void {
 
 function handleMessage(playerId: PlayerId, message: ClientMessage): void {
   switch (message.type) {
+    case 'start_game':
+      game.startGame();
+      break;
+
     case 'move':
       game.moveUnits(playerId, message.unitIds, message.target);
       break;

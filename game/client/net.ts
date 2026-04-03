@@ -132,6 +132,10 @@ export class NetworkClient {
   }
 
   // Public API for sending commands
+  startGame(): void {
+    this.send({ type: 'start_game' });
+  }
+
   moveUnits(unitIds: EntityId[], target: GridPos): void {
     this.send({ type: 'move', unitIds, target });
   }
