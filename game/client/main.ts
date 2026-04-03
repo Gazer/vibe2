@@ -127,14 +127,34 @@ function gameLoop(timestamp: number): void {
 function updateUI(): void {
   const lobbyUI = document.getElementById("lobby-ui");
   const connectedPlayersCount = document.getElementById("connected-players-count");
+  const uiOverlay = document.getElementById("ui-overlay");
+  const selectionInfo = document.getElementById("selection-info");
+  const unitInfoPanel = document.getElementById("unit-info-panel");
+  const buildingPanel = document.getElementById("building-panel");
+  const minimapContainer = document.getElementById("minimap-container");
+  const controlsHelp = document.getElementById("controls-help");
 
   if (game.getStatus() === "LOBBY") {
     if (lobbyUI) lobbyUI.style.display = "flex";
+    if (uiOverlay) uiOverlay.style.display = "none";
+    if (selectionInfo) selectionInfo.style.display = "none";
+    if (unitInfoPanel) unitInfoPanel.style.display = "none";
+    if (buildingPanel) buildingPanel.style.display = "none";
+    if (minimapContainer) minimapContainer.style.display = "none";
+    if (controlsHelp) controlsHelp.style.display = "none";
+    
     if (connectedPlayersCount) {
       connectedPlayersCount.textContent = `Connected Players: ${game.getConnectedPlayers()}`;
     }
+    return; // Don't update game UI elements
   } else {
     if (lobbyUI) lobbyUI.style.display = "none";
+    if (uiOverlay) uiOverlay.style.display = ""; // Reset to CSS default
+    if (selectionInfo) selectionInfo.style.display = "";
+    if (unitInfoPanel) unitInfoPanel.style.display = "";
+    if (buildingPanel) buildingPanel.style.display = "";
+    if (minimapContainer) minimapContainer.style.display = "";
+    if (controlsHelp) controlsHelp.style.display = "";
   }
   // Update money display
   const moneyDisplay = document.getElementById('money-display');
