@@ -333,6 +333,35 @@ function createHarvesterModel(teamColor: number): THREE.Group {
   return group;
 }
 
+function createTileModel(teamColor: number): THREE.Group {
+  const group = new THREE.Group();
+  
+  // A flat 1x1 tile that shows ownership
+  const planeGeo = new THREE.PlaneGeometry(0.96, 0.96);
+  const planeMat = new THREE.MeshStandardMaterial({ 
+    color: teamColor,
+    transparent: true,
+    opacity: 0.3,
+    roughness: 0.9,
+    depthWrite: false
+  });
+  const plane = new THREE.Mesh(planeGeo, planeMat);
+  plane.rotation.x = -Math.PI / 2;
+  plane.position.y = 0.02; // slightly above ground
+  
+  // Add a thin border
+  const borderGeo = new THREE.EdgesGeometry(planeGeo);
+  const borderMat = new THREE.LineBasicMaterial({ color: teamColor, linewidth: 2 });
+  const border = new THREE.LineSegments(borderGeo, borderMat);
+  border.rotation.x = -Math.PI / 2;
+  border.position.y = 0.021;
+  
+  group.add(plane);
+  group.add(border);
+  
+  return group;
+}
+
 function createBaseModel(teamColor: number): THREE.Group {
   const group = new THREE.Group();
   const wallColor = 0xaaaaaa;
@@ -1021,6 +1050,9 @@ export class Renderer {
           case 'factory':
             group = createFactoryModel(teamColor);
             break;
+          case 'tile':
+            group = createTileModel(teamColor);
+            break;
           default:
             group = createBaseModel(teamColor);
         }
@@ -1031,6 +1063,18 @@ export class Renderer {
           building.tile.y + 0.5
         );
         
+        // Create health bar (skip for tiles)
+        if (building.type !== 'tile') {
+          const healthBar = createHealthBar();
+          // Raise it higher for base
+          if (building.type === 'base') {
+            healthBar.position.y = 1.0;
+          } else {
+            healthBar.position.y = 0.4;
+          }
+          group.add(healthBar);
+        }
+        
         this.scene.add(group);
         this.buildingsData.set(building.id, {
           group,
@@ -1038,6 +1082,29 @@ export class Renderer {
           ownerId: building.ownerId,
           type: building.type,
         });
+      } else {
+        // Update health for existing buildings
+        const bData = this.buildingsData.get(building.id);
+        if (bData && building.type !== 'tile') {
+          // Find health bar child
+          const healthBarGroup = bData.group.children.find(c => c.children.length === 2 && c.position.y > 0);
+          if (healthBarGroup) {
+            const healthPercent = Math.max(0, building.health / building.maxHealth);
+            const fg = healthBarGroup.children[1] as THREE.Mesh;
+            if (fg && fg.scale) {
+              fg.scale.x = healthPercent;
+              fg.position.x = -0.19 * (1 - healthPercent); // Adjust position to scale from left
+              const mat = fg.material as THREE.MeshBasicMaterial;
+              if (healthPercent <= 0.25) {
+                mat.color.setHex(0xff0000);
+              } else if (healthPercent <= 0.5) {
+                mat.color.setHex(0xffff00);
+              } else {
+                mat.color.setHex(0x00cc00);
+              }
+            }
+          }
+        }
       }
     }
   }
@@ -1159,9 +1226,19 @@ export class Renderer {
     }
   }
 
-  showSelectionAt(gridPos: GridPos): void {
+  showSelectionAt(gridPos: GridPos, isValid?: boolean): void {
     if (this.selectionBox) {
       this.selectionBox.position.set(gridPos.x + 0.5, 0.05, gridPos.y + 0.5);
+      
+      const material = this.selectionBox.material as THREE.MeshBasicMaterial;
+      if (isValid === true) {
+        material.color.setHex(0x00ff00);
+      } else if (isValid === false) {
+        material.color.setHex(0xff0000);
+      } else {
+        material.color.setHex(0xffffff);
+      }
+      
       this.selectionBox.visible = true;
     }
   }
@@ -1326,6 +1403,7 @@ export class Renderer {
         const fg = entity.healthBar.children[1] as THREE.Mesh;
         if (fg && fg.scale) {
           fg.scale.x = healthPercent;
+          fg.position.x = -0.19 * (1 - healthPercent);
           const mat = fg.material as THREE.MeshBasicMaterial;
           if (healthPercent <= 0.25) {
             mat.color.setHex(0xff0000);

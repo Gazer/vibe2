@@ -191,8 +191,12 @@ export const GAME_CONSTANTS = {
     health: 600,
     visionRadius: 4,
   },
-  
-  // Resource
+  TILE: {
+    cost: 10,
+    health: 9999,
+    visionRadius: 2,
+  },
+
   RESOURCE_PER_POINT: 10,   // Each resource point has 10 gold
   RESOURCE_POINTS_PER_CLUSTER: 9, // 3x3 cluster = 9 points
   HARVEST_RATE: 10, // per trip (legacy, use HARVESTER.capacity)

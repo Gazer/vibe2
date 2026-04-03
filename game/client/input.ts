@@ -23,6 +23,7 @@ const BUILDING_ACTIONS: Record<string, BuildingAction[]> = {
     { id: 'harvester', label: 'Harvester', icon: '🚜', cost: GAME_CONSTANTS.HARVESTER.cost, action: 'train', type: 'harvester' },
     { id: 'barracks', label: 'Barracks', icon: '🏠', cost: GAME_CONSTANTS.BARRACKS.cost, action: 'build', type: 'barracks' },
     { id: 'factory', label: 'Factory', icon: '🏭', cost: GAME_CONSTANTS.FACTORY.cost, action: 'build', type: 'factory' },
+    { id: 'tile', label: 'Tile', icon: '🔲', cost: GAME_CONSTANTS.TILE.cost, action: 'build', type: 'tile' },
   ],
   barracks: [
     { id: 'soldier', label: 'Soldier', icon: '🎖️', cost: GAME_CONSTANTS.SOLDIER.cost, action: 'train', type: 'soldier' },
@@ -116,9 +117,14 @@ export class InputHandler {
     // Mouse move - drag selection
     canvas.addEventListener('mousemove', (e) => {
       const gridPos = this.renderer.screenToGrid(e.clientX, e.clientY);
-      
+
       if (gridPos) {
-        this.renderer.showSelectionAt(gridPos);
+        if (this.buildMode) {
+          const isValid = this.canBuildAt(gridPos, this.buildMode.type);
+          this.renderer.showSelectionAt(gridPos, isValid);
+        } else {
+          this.renderer.showSelectionAt(gridPos);
+        }
       } else {
         this.renderer.hideSelection();
       }
@@ -355,14 +361,64 @@ export class InputHandler {
     }
   }
 
+  private canBuildAt(gridPos: GridPos, buildingType: EntityType): boolean {
+    const isTilePlacement = buildingType === 'tile';
+    const playerId = this.game.getPlayerId();
+    let isConnected = false;
+    let existingTileId: EntityId | null = null;
+
+    if (gridPos.x < 0 || gridPos.y < 0) return false;
+
+    for (const resource of this.game.getResources()) {
+      if (resource.tile.x === gridPos.x && resource.tile.y === gridPos.y) return false;
+    }
+
+    for (const building of this.game.getBuildings()) {
+      if (!isTilePlacement && building.tile.x === gridPos.x && building.tile.y === gridPos.y) {
+        if (building.type === 'tile' && building.ownerId === playerId) {
+          existingTileId = building.id;
+        } else {
+          return false;
+        }
+      }
+
+      if (isTilePlacement) {
+        if (building.tile.x === gridPos.x && building.tile.y === gridPos.y) {
+          return false;
+        }
+        if (building.ownerId === playerId) {
+          const dx = Math.abs(building.tile.x - gridPos.x);
+          const dy = Math.abs(building.tile.y - gridPos.y);
+          if (dx <= 1 && dy <= 1) {
+            isConnected = true;
+          }
+        }
+      }
+    }
+
+    if (!isTilePlacement && !existingTileId) {
+      return false;
+    }
+
+    if (isTilePlacement && !isConnected) {
+      return false;
+    }
+
+    return true;
+  }
+
   private handleBuildPlacement(gridPos: GridPos): void {
     if (!this.buildMode) return;
-    
-    // Send build command to server
+
+    if (!this.canBuildAt(gridPos, this.buildMode.type)) {
+      console.log(`❌ Cannot build ${this.buildMode.type} at (${gridPos.x}, ${gridPos.y})`);
+      // Maybe flash a message to user here
+      return; // Do not exit build mode, let them try again
+    }
+
     this.network.buildStructure(this.buildMode.type, gridPos);
     console.log(`🏗️ Building ${this.buildMode.type} at (${gridPos.x}, ${gridPos.y})`);
-    
-    // Exit build mode
+
     this.exitBuildMode();
   }
 

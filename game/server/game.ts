@@ -128,6 +128,32 @@ export class Game {
     };
     this.state.buildings.set(base.id, base);
 
+    // Spawn initial tiles around base
+    for (let dx = -1; dx <= 1; dx++) {
+      for (let dy = -1; dy <= 1; dy++) {
+        // Skip the very center where the base model is
+        if (dx === 0 && dy === 0) continue;
+
+        const tx = basePos.x + dx;
+        const ty = basePos.y + dy;
+
+        if (tx >= 0 && tx < this.state.mapSize.width && ty >= 0 && ty < this.state.mapSize.height) {
+          const tileBuilding: BuildingState = {
+            id: generateEntityId(),
+            type: 'tile',
+            tile: { x: tx, y: ty },
+            ownerId: playerId,
+            health: GAME_CONSTANTS.TILE.health,
+            maxHealth: GAME_CONSTANTS.TILE.health,
+            visionRadius: GAME_CONSTANTS.TILE.visionRadius,
+            productionQueue: [],
+            productionTimer: 0,
+          };
+          this.state.buildings.set(tileBuilding.id, tileBuilding);
+        }
+      }
+    }
+
     // Spawn initial units using findFreeSpawnTile
     for (let i = 0; i < 3; i++) {
       const spawnTile = this.findFreeSpawnTile(base.tile, 'base');
@@ -318,11 +344,10 @@ export class Game {
 
   // Command units to attack a target (unit or building)
   attackTarget(playerId: PlayerId, unitIds: EntityId[], targetId: EntityId): void {
-    // Determine if target is a unit or building
     const targetUnit = this.state.units.get(targetId);
     const targetBuilding = this.state.buildings.get(targetId);
     
-    if (!targetUnit && !targetBuilding) return;
+    if (!targetUnit && (!targetBuilding || targetBuilding.type === 'tile')) return;
     
     const targetType: 'unit' | 'building' = targetUnit ? 'unit' : 'building';
     const targetOwnerId = targetUnit ? targetUnit.ownerId : targetBuilding!.ownerId;
@@ -393,6 +418,7 @@ export class Game {
     let cost = 0;
     let health = 0;
     let visionRadius = 4;
+    let isTilePlacement = buildingType === 'tile';
 
     switch (buildingType) {
       case 'barracks':
@@ -405,23 +431,71 @@ export class Game {
         health = GAME_CONSTANTS.FACTORY.health;
         visionRadius = GAME_CONSTANTS.FACTORY.visionRadius;
         break;
+      case 'tile':
+        cost = GAME_CONSTANTS.TILE.cost;
+        health = GAME_CONSTANTS.TILE.health;
+        visionRadius = GAME_CONSTANTS.TILE.visionRadius;
+        break;
       default:
         return false;
     }
 
     if (player.money < cost) return false;
 
-    // Check tile is valid
+    // Check map bounds
     if (tile.x < 0 || tile.x >= this.state.mapSize.width ||
         tile.y < 0 || tile.y >= this.state.mapSize.height) {
       return false;
     }
 
-    // Check tile is not occupied
+    // Check for resources
+    for (const resource of this.state.resources.values()) {
+      if (resource.tile.x === tile.x && resource.tile.y === tile.y) return false;
+    }
+
+    // Connectivity and collision check
+    let isConnected = false;
+    let existingTileId: EntityId | null = null;
+
     for (const building of this.state.buildings.values()) {
-      if (building.tile.x === tile.x && building.tile.y === tile.y) {
-        return false;
+      // Placing a regular building: Must be exactly ON an existing player tile
+      if (!isTilePlacement && building.tile.x === tile.x && building.tile.y === tile.y) {
+        if (building.type === 'tile' && building.ownerId === playerId) {
+          existingTileId = building.id;
+        } else {
+          return false; // Occupied by something else
+        }
       }
+
+      // Placing a tile: Must be completely empty, but adjacent to something we own
+      if (isTilePlacement) {
+        if (building.tile.x === tile.x && building.tile.y === tile.y) {
+          return false; // Cannot place tile on existing building
+        }
+        if (building.ownerId === playerId) {
+          const dx = Math.abs(building.tile.x - tile.x);
+          const dy = Math.abs(building.tile.y - tile.y);
+          if (dx <= 1 && dy <= 1) {
+            isConnected = true;
+          }
+        }
+      }
+    }
+
+    if (!isTilePlacement && !existingTileId) {
+      console.log('Must build on a tile');
+      return false;
+    }
+
+    if (isTilePlacement && !isConnected) {
+      console.log('Tile must be connected to existing base or tiles');
+      return false;
+    }
+
+    // Remove existing tile if we are placing a building on top of it
+    if (existingTileId) {
+      this.state.buildings.delete(existingTileId);
+      this.broadcastDespawn(existingTileId);
     }
 
     // Deduct cost and create building
@@ -584,6 +658,7 @@ export class Game {
     
     // Check for buildings (considering their size)
     for (const building of this.state.buildings.values()) {
+      if (building.type === 'tile') continue;
       const size = building.type === 'base' ? 2 : building.type === 'factory' ? 1.8 : 1.5;
       const halfSize = size / 2;
       
@@ -645,6 +720,7 @@ export class Game {
   // Check if a tile is occupied by a building
   private isTileOccupiedByBuilding(tile: GridPos): boolean {
     for (const building of this.state.buildings.values()) {
+      if (building.type === 'tile') continue;
       const size = building.type === 'base' ? 2 : building.type === 'factory' ? 1.8 : 1.5;
       const halfSize = size / 2;
       
@@ -1042,7 +1118,7 @@ export class Game {
       let targetUnit = this.state.units.get(targetId);
       let targetBuilding = this.state.buildings.get(targetId);
       
-      if (!targetUnit && !targetBuilding) {
+      if (!targetUnit && (!targetBuilding || targetBuilding.type === 'tile')) {
         unit.combatState.isAttacking = false;
         unit.combatState.attackTargetId = undefined;
         unit.combatState.attackTargetType = undefined;
@@ -1129,6 +1205,7 @@ export class Game {
       
       for (const building of this.state.buildings.values()) {
         if (building.ownerId === unit.ownerId) continue;
+        if (building.type === 'tile') continue;
         const dist = gridDistance(unit.tile, building.tile);
         if (dist <= range && dist < nearestDist) {
           nearestDist = dist;
