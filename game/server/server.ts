@@ -103,6 +103,12 @@ function handleJoin(ws: any, requestedPlayerId?: PlayerId): void {
   // Add player to game if not reconnecting
   if (!isReconnect) {
     game.addPlayer(playerId);
+    
+    // If game is already running, spawn this player's base immediately
+    if (game.state.status === 'PLAYING') {
+      const playerIndex = game.state.players.size - 1;
+      game.spawnPlayerBase(playerId, playerIndex);
+    }
   }
   
   // Send init message with game state
