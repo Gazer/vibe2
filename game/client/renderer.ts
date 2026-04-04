@@ -711,8 +711,13 @@ export class Renderer {
   private entities = new Map<EntityId, RenderEntity>();
   private buildingsData = new Map<EntityId, RenderBuilding>();
   private resourcesData = new Map<EntityId, RenderResource>();
-  private fogTiles = new Map<string, THREE.Mesh>();
   private discoveredTiles = new Set<string>();
+  
+  // Fog of war - canvas-based smooth system
+  private fogCanvas: HTMLCanvasElement | null = null;
+  private fogCtx: CanvasRenderingContext2D | null = null;
+  private fogTexture: THREE.CanvasTexture | null = null;
+  private fogPlane: THREE.Mesh | null = null;
   
   private gridHelper: THREE.GridHelper | null = null;
   private selectionBox: THREE.Mesh | null = null;
@@ -732,10 +737,6 @@ export class Renderer {
   
   // Keyboard panning
   private keysPressed: Set<string>;
-  
-  // Materials for fog of war
-  private fogMaterialUnexplored!: THREE.MeshBasicMaterial;
-  private fogMaterialExplored!: THREE.MeshBasicMaterial;
   
   // Projectiles
   private projectiles: Projectile[] = [];
@@ -779,18 +780,6 @@ export class Renderer {
     const fillLight = new THREE.DirectionalLight(0x8888cc, 0.3);
     fillLight.position.set(-10, 20, -10);
     this.scene.add(fillLight);
-    
-    // Create fog materials
-    this.fogMaterialUnexplored = new THREE.MeshBasicMaterial({
-      color: 0x000000,
-      transparent: true,
-      opacity: 1.0,
-    });
-    this.fogMaterialExplored = new THREE.MeshBasicMaterial({
-      color: 0x000000,
-      transparent: true,
-      opacity: 0.6,
-    });
     
     // Grid
     this.createGrid();
@@ -876,23 +865,45 @@ export class Renderer {
   }
 
   private createFogOfWar(): void {
-    const fogGeometry = new THREE.PlaneGeometry(TILE_SIZE, TILE_SIZE);
+    const scale = 16;
+    const canvasWidth = this.mapSize.width * scale;
+    const canvasHeight = this.mapSize.height * scale;
     
-    for (let x = 0; x < this.mapSize.width; x++) {
-      for (let y = 0; y < this.mapSize.height; y++) {
-        const fogTile = new THREE.Mesh(fogGeometry, this.fogMaterialUnexplored);
-        fogTile.rotation.x = -Math.PI / 2;
-        fogTile.position.set(x + 0.5, 0.02, y + 0.5);
-        
-        const key = `${x},${y}`;
-        this.fogTiles.set(key, fogTile);
-        this.scene.add(fogTile);
-      }
-    }
+    this.fogCanvas = document.createElement('canvas');
+    this.fogCanvas.width = canvasWidth;
+    this.fogCanvas.height = canvasHeight;
+    this.fogCtx = this.fogCanvas.getContext('2d', { willReadFrequently: true })!;
+    
+    this.fogTexture = new THREE.CanvasTexture(this.fogCanvas);
+    this.fogTexture.minFilter = THREE.LinearFilter;
+    this.fogTexture.magFilter = THREE.LinearFilter;
+    this.fogTexture.needsUpdate = true;
+    
+    const fogGeometry = new THREE.PlaneGeometry(this.mapSize.width, this.mapSize.height);
+    const fogMaterial = new THREE.MeshBasicMaterial({
+      map: this.fogTexture,
+      transparent: true,
+      depthWrite: false,
+    });
+    
+    this.fogPlane = new THREE.Mesh(fogGeometry, fogMaterial);
+    this.fogPlane.rotation.x = -Math.PI / 2;
+    this.fogPlane.position.set(this.mapSize.width / 2, 0.02, this.mapSize.height / 2);
+    this.scene.add(this.fogPlane);
+    
+    this.fogCtx.fillStyle = '#000000';
+    this.fogCtx.fillRect(0, 0, canvasWidth, canvasHeight);
+    this.fogTexture.needsUpdate = true;
   }
 
   setMapSize(width: number, height: number): void {
     this.mapSize = { width, height };
+    
+    // Recreate fog of war for new map size
+    if (this.fogPlane) {
+      this.scene.remove(this.fogPlane);
+    }
+    this.createFogOfWar();
   }
 
   setPlayerId(playerId: PlayerId): void {
@@ -1213,30 +1224,70 @@ export class Renderer {
   }
 
   updateVisibility(visibility: Record<string, TileVisibility>): void {
-    let newDiscovery = false;
+    if (!this.fogCtx || !this.fogCanvas || !this.fogTexture) return;
     
-    for (const [key, fogTile] of this.fogTiles) {
-      const tileVisibility = visibility[key];
+    const scale = 16;
+    const ctx = this.fogCtx;
+    const w = this.fogCanvas.width;
+    const h = this.fogCanvas.height;
+    
+    // Step 1: Fill with solid black (unexplored)
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = '#000000';
+    ctx.fillRect(0, 0, w, h);
+    
+    // Step 2: Draw discovered areas as semi-transparent overlay
+    // This creates the "shroud" effect - you can see shapes but it's dark
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.5)';
+    for (const key of this.discoveredTiles) {
+      const [tx, ty] = key.split(',').map(Number);
+      ctx.fillRect(tx * scale, ty * scale, scale, scale);
+    }
+    
+    // Step 3: Erase fog for currently visible tiles
+    // Draw large soft circles at each visible tile to create smooth transitions
+    ctx.globalCompositeOperation = 'destination-out';
+    
+    for (const [key, tileVis] of Object.entries(visibility)) {
+      if (!tileVis.visible) continue;
       
-      if (tileVisibility?.visible) {
-        fogTile.visible = false;
-        if (!this.discoveredTiles.has(key)) {
-          this.discoveredTiles.add(key);
-          newDiscovery = true;
-        }
-      } else if (this.discoveredTiles.has(key)) {
-        fogTile.visible = true;
-        fogTile.material = this.fogMaterialExplored;
-      } else {
-        fogTile.visible = true;
-        fogTile.material = this.fogMaterialUnexplored;
+      const [tx, ty] = key.split(',').map(Number);
+      const cx = tx * scale + scale / 2;
+      const cy = ty * scale + scale / 2;
+      const radius = scale * 1.2;
+      
+      // Simple solid circle - the blur will create the smooth edge
+      ctx.beginPath();
+      ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    
+    // Step 4: Apply heavy blur to create smooth, organic fog edges
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.filter = 'blur(12px)';
+    ctx.drawImage(this.fogCanvas, 0, 0);
+    ctx.filter = 'none';
+    
+    // Step 5: Second blur pass for even smoother edges
+    ctx.filter = 'blur(8px)';
+    ctx.drawImage(this.fogCanvas, 0, 0);
+    ctx.filter = 'none';
+    
+    // Track new discoveries
+    let newDiscovery = false;
+    for (const key of Object.keys(visibility)) {
+      if (visibility[key]?.visible && !this.discoveredTiles.has(key)) {
+        this.discoveredTiles.add(key);
+        newDiscovery = true;
       }
     }
     
-    // Save to localStorage when new tiles are discovered
     if (newDiscovery) {
       this.saveDiscoveredTiles();
     }
+    
+    this.fogTexture.needsUpdate = true;
   }
 
   // Save discovered tiles to localStorage
