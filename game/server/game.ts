@@ -1214,8 +1214,12 @@ export class Game {
             targetUnit.health -= damage;
             console.log(`⚔️ ${unit.type} attacks ${targetUnit.type} for ${damage} damage. Target HP: ${targetUnit.health}`);
           } else if (targetBuilding) {
-            targetBuilding.health -= damage;
-            console.log(`⚔️ ${unit.type} attacks ${targetBuilding.type} for ${damage} damage. Building HP: ${targetBuilding.health}`);
+            if (targetBuilding.type === 'base' && this.isBaseInvulnerable(targetBuilding.ownerId)) {
+              console.log(`🛡️ Base ${targetBuilding.id} is invulnerable (other buildings exist)`);
+            } else {
+              targetBuilding.health -= damage;
+              console.log(`⚔️ ${unit.type} attacks ${targetBuilding.type} for ${damage} damage. Building HP: ${targetBuilding.health}`);
+            }
           }
           
           unit.combatState.lastAttackTick = now;
@@ -1278,6 +1282,7 @@ export class Game {
       for (const building of this.state.buildings.values()) {
         if (building.ownerId === unit.ownerId) continue;
         if (building.type === 'tile') continue;
+        if (building.type === 'base' && this.isBaseInvulnerable(building.ownerId)) continue;
         const dist = gridDistance(unit.tile, building.tile);
         if (dist <= range && dist < nearestDist) {
           nearestDist = dist;
@@ -1297,6 +1302,16 @@ export class Game {
     }
   }
   
+  private isBaseInvulnerable(playerId: PlayerId): boolean {
+    let nonBaseCount = 0;
+    for (const building of this.state.buildings.values()) {
+      if (building.ownerId === playerId && building.type !== 'base' && building.type !== 'tile') {
+        nonBaseCount++;
+      }
+    }
+    return nonBaseCount > 0;
+  }
+
   private checkWinCondition(deadBaseOwnerId: PlayerId): void {
     const playerIds = Array.from(this.state.players.keys());
     
