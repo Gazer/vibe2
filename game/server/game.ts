@@ -387,6 +387,9 @@ export class Game {
     
     if (!targetUnit && (!targetBuilding || targetBuilding.type === 'tile')) return;
     
+    // Can't attack invulnerable bases
+    if (targetBuilding && targetBuilding.type === 'base' && this.isBaseInvulnerable(targetBuilding.ownerId)) return;
+    
     const targetType: 'unit' | 'building' = targetUnit ? 'unit' : 'building';
     const targetOwnerId = targetUnit ? targetUnit.ownerId : targetBuilding!.ownerId;
     
@@ -1191,6 +1194,14 @@ export class Game {
       let targetBuilding = this.state.buildings.get(targetId);
       
       if (!targetUnit && (!targetBuilding || targetBuilding.type === 'tile')) {
+        unit.combatState.isAttacking = false;
+        unit.combatState.attackTargetId = undefined;
+        unit.combatState.attackTargetType = undefined;
+        continue;
+      }
+      
+      // Cancel attack if target is an invulnerable base
+      if (targetBuilding && targetBuilding.type === 'base' && this.isBaseInvulnerable(targetBuilding.ownerId)) {
         unit.combatState.isAttacking = false;
         unit.combatState.attackTargetId = undefined;
         unit.combatState.attackTargetType = undefined;
