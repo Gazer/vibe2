@@ -122,7 +122,16 @@ export class InputHandler {
       if (gridPos) {
         if (this.buildMode) {
           const isValid = this.canBuildAt(gridPos, this.buildMode.type);
-          this.renderer.showSelectionAt(gridPos, isValid);
+          
+          let width = 1, height = 1;
+          const type = this.buildMode.type.toUpperCase() as keyof typeof GAME_CONSTANTS;
+          const config = GAME_CONSTANTS[type] as any;
+          if (config && typeof config === 'object' && 'width' in config && 'height' in config) {
+            width = config.width as number;
+            height = config.height as number;
+          }
+          
+          this.renderer.showSelectionAt(gridPos, isValid, width, height);
         } else {
           this.renderer.showSelectionAt(gridPos);
         }
@@ -374,38 +383,64 @@ export class InputHandler {
     const isTilePlacement = buildingType === 'tile';
     const playerId = this.game.getPlayerId();
     let isConnected = false;
-    let existingTileId: EntityId | null = null;
+    let tilesOwned = 0;
+
+    const type = buildingType.toUpperCase() as keyof typeof GAME_CONSTANTS;
+    const config = GAME_CONSTANTS[type] as any;
+    const width = (config && config.width) ? config.width : 1;
+    const height = (config && config.height) ? config.height : 1;
 
     if (gridPos.x < 0 || gridPos.y < 0) return false;
 
-    for (const resource of this.game.getResources()) {
-      if (resource.tile.x === gridPos.x && resource.tile.y === gridPos.y) return false;
-    }
-
-    for (const building of this.game.getBuildings()) {
-      if (!isTilePlacement && building.tile.x === gridPos.x && building.tile.y === gridPos.y) {
-        if (building.type === 'tile' && building.ownerId === playerId) {
-          existingTileId = building.id;
-        } else {
-          return false;
+    // Check all tiles in the footprint
+    for (let dx = 0; dx < width; dx++) {
+      for (let dy = 0; dy < height; dy++) {
+        const checkTile = { x: gridPos.x + dx, y: gridPos.y + dy };
+        
+        // Check for resources
+        for (const resource of this.game.getResources()) {
+          if (resource.tile.x === checkTile.x && resource.tile.y === checkTile.y) return false;
         }
-      }
 
-      if (isTilePlacement) {
-        if (building.tile.x === gridPos.x && building.tile.y === gridPos.y) {
-          return false;
-        }
-        if (building.ownerId === playerId) {
-          const dx = Math.abs(building.tile.x - gridPos.x);
-          const dy = Math.abs(building.tile.y - gridPos.y);
-          if (dx <= 1 && dy <= 1) {
-            isConnected = true;
+        let foundOwnedTile = false;
+        for (const building of this.game.getBuildings()) {
+          if (building.tile.x === checkTile.x && building.tile.y === checkTile.y) {
+            if (!isTilePlacement) {
+              // Placing a building: must be on tiles owned by player
+              if (building.type === 'tile' && building.ownerId === playerId) {
+                foundOwnedTile = true;
+              } else {
+                return false;
+              }
+            } else {
+              // Placing a tile: cannot place on existing building
+              return false;
+            }
+          }
+
+          // Check connectivity for tile placement
+          if (isTilePlacement && building.ownerId === playerId) {
+            const bWidth = building.width || 1;
+            const bHeight = building.height || 1;
+            for (let bdx = 0; bdx < bWidth; bdx++) {
+              for (let bdy = 0; bdy < bHeight; bdy++) {
+                const bx = building.tile.x + bdx;
+                const by = building.tile.y + bdy;
+                const dxDist = Math.abs(bx - checkTile.x);
+                const dyDist = Math.abs(by - checkTile.y);
+                if (dxDist <= 1 && dyDist <= 1) {
+                  isConnected = true;
+                }
+              }
+            }
           }
         }
+
+        if (foundOwnedTile) tilesOwned++;
       }
     }
 
-    if (!isTilePlacement && !existingTileId) {
+    if (!isTilePlacement && tilesOwned !== width * height) {
       return false;
     }
 

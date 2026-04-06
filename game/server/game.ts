@@ -87,6 +87,8 @@ export class Game {
               id: generateEntityId(),
               tile,
               amount: GAME_CONSTANTS.RESOURCE_PER_POINT,
+              maxAmount: GAME_CONSTANTS.RESOURCE_PER_POINT,
+              stage: 0,
             };
             this.state.resources.set(resource.id, resource);
           }
@@ -129,10 +131,15 @@ export class Game {
       return;
     }
 
+    const baseWidth = GAME_CONSTANTS.BASE.width;
+    const baseHeight = GAME_CONSTANTS.BASE.height;
+
     const base: BuildingState = {
       id: generateEntityId(),
       type: 'base',
       tile: basePos,
+      width: baseWidth,
+      height: baseHeight,
       ownerId: playerId,
       health: GAME_CONSTANTS.BASE.health,
       maxHealth: GAME_CONSTANTS.BASE.health,
@@ -145,10 +152,9 @@ export class Game {
     };
     this.state.buildings.set(base.id, base);
 
-    for (let dx = -1; dx <= 1; dx++) {
-      for (let dy = -1; dy <= 1; dy++) {
-        if (dx === 0 && dy === 0) continue;
-
+    // Create tiles underneath the base footprint
+    for (let dx = 0; dx < baseWidth; dx++) {
+      for (let dy = 0; dy < baseHeight; dy++) {
         const tx = basePos.x + dx;
         const ty = basePos.y + dy;
 
@@ -157,6 +163,8 @@ export class Game {
             id: generateEntityId(),
             type: 'tile',
             tile: { x: tx, y: ty },
+            width: 1,
+            height: 1,
             ownerId: playerId,
             health: GAME_CONSTANTS.TILE.health,
             maxHealth: GAME_CONSTANTS.TILE.health,
@@ -217,15 +225,15 @@ export class Game {
 
   // Find random base position far from resources and other bases
   private getSpawnPosition(index: number): GridPos {
-    const margin = 5;
+    const margin = 3;
     const w = this.state.mapSize.width;
     const h = this.state.mapSize.height;
     
     const corners = [
       { x: margin, y: margin },
-      { x: w - margin, y: h - margin },
-      { x: w - margin, y: margin },
-      { x: margin, y: h - margin }
+      { x: w - margin - 2, y: h - margin - 3 },
+      { x: w - margin - 2, y: margin },
+      { x: margin, y: h - margin - 3 }
     ];
     
     // Fallback to random if more than 4 players
@@ -485,62 +493,106 @@ export class Game {
         return false;
     }
 
+    // Get building footprint dimensions
+    let width = 1, height = 1;
+    if (buildingType === 'barracks') {
+      width = GAME_CONSTANTS.BARRACKS.width;
+      height = GAME_CONSTANTS.BARRACKS.height;
+    } else if (buildingType === 'factory') {
+      width = GAME_CONSTANTS.FACTORY.width;
+      height = GAME_CONSTANTS.FACTORY.height;
+    } else if (buildingType === 'tile') {
+      width = GAME_CONSTANTS.TILE.width;
+      height = GAME_CONSTANTS.TILE.height;
+    }
+
     if (player.money < cost) return false;
 
-    // Check map bounds
-    if (tile.x < 0 || tile.x >= this.state.mapSize.width ||
-        tile.y < 0 || tile.y >= this.state.mapSize.height) {
+    // Check map bounds - also need to check footprint fits in bounds
+    const footprintEndX = tile.x + width;
+    const footprintEndY = tile.y + height;
+    if (tile.x < 0 || footprintEndX > this.state.mapSize.width ||
+        tile.y < 0 || footprintEndY > this.state.mapSize.height) {
       return false;
     }
 
-    // Check for resources
-    for (const resource of this.state.resources.values()) {
-      if (resource.tile.x === tile.x && resource.tile.y === tile.y) return false;
-    }
-
-    // Connectivity and collision check
-    let isConnected = false;
-    let existingTileId: EntityId | null = null;
-
-    for (const building of this.state.buildings.values()) {
-      // Placing a regular building: Must be exactly ON an existing player tile
-      if (!isTilePlacement && building.tile.x === tile.x && building.tile.y === tile.y) {
-        if (building.type === 'tile' && building.ownerId === playerId) {
-          existingTileId = building.id;
-        } else {
-          return false; // Occupied by something else
+    // Check for resources - check all tiles in footprint
+    for (let dx = 0; dx < width; dx++) {
+      for (let dy = 0; dy < height; dy++) {
+        const checkTile = { x: tile.x + dx, y: tile.y + dy };
+        for (const resource of this.state.resources.values()) {
+          if (resource.tile.x === checkTile.x && resource.tile.y === checkTile.y) return false;
         }
       }
+    }
 
-      // Placing a tile: Must be completely empty, but adjacent to something we own
-      if (isTilePlacement) {
-        if (building.tile.x === tile.x && building.tile.y === tile.y) {
-          return false; // Cannot place tile on existing building
-        }
-        if (building.ownerId === playerId) {
-          const dx = Math.abs(building.tile.x - tile.x);
-          const dy = Math.abs(building.tile.y - tile.y);
-          if (dx <= 1 && dy <= 1) {
-            isConnected = true;
+    // Connectivity and collision check - check all tiles in footprint
+    let isConnected = false;
+    let tilesOnOwned: EntityId[] = [];
+
+    for (let dx = 0; dx < width; dx++) {
+      for (let dy = 0; dy < height; dy++) {
+        const checkTile = { x: tile.x + dx, y: tile.y + dy };
+        
+        for (const building of this.state.buildings.values()) {
+          // Check if this tile is occupied by any building (considering building footprint)
+          const bWidth = building.width || 1;
+          const bHeight = building.height || 1;
+          const isOccupied = 
+            checkTile.x >= building.tile.x && checkTile.x < building.tile.x + bWidth &&
+            checkTile.y >= building.tile.y && checkTile.y < building.tile.y + bHeight;
+          
+          if (isOccupied) {
+            if (!isTilePlacement) {
+              // Placing a regular building: Must be on a tile owned by player
+              if (building.type === 'tile' && building.ownerId === playerId) {
+                // Avoid duplicates if multiple tiles of footprint overlap same tile
+                if (!tilesOnOwned.includes(building.id)) {
+                  tilesOnOwned.push(building.id);
+                }
+              } else {
+                return false; // Occupied by something else
+              }
+            } else {
+              // Placing a tile: Cannot place on existing building
+              return false;
+            }
+          }
+          
+          // Check connectivity for tile placement
+          if (isTilePlacement && building.ownerId === playerId) {
+            for (let bdx = 0; bdx < bWidth; bdx++) {
+              for (let bdy = 0; bdy < bHeight; bdy++) {
+                const bx = building.tile.x + bdx;
+                const by = building.tile.y + bdy;
+                const dxDist = Math.abs(bx - checkTile.x);
+                const dyDist = Math.abs(by - checkTile.y);
+                if (dxDist <= 1 && dyDist <= 1) {
+                  isConnected = true;
+                }
+              }
+            }
           }
         }
       }
     }
 
-    if (!isTilePlacement && !existingTileId) {
-      console.log('Must build on a tile');
-      return false;
-    }
-
-    if (isTilePlacement && !isConnected) {
-      console.log('Tile must be connected to existing base or tiles');
-      return false;
-    }
-
-    // Remove existing tile if we are placing a building on top of it
-    if (existingTileId) {
-      this.state.buildings.delete(existingTileId);
-      this.broadcastDespawn(existingTileId);
+    if (!isTilePlacement) {
+      // For non-tile buildings, all footprint tiles must be on owned tiles
+      if (tilesOnOwned.length !== width * height) {
+        console.log('Must build on all tiles owned by player');
+        return false;
+      }
+      // Remove all the tiles in the footprint
+      for (const tileId of tilesOnOwned) {
+        this.state.buildings.delete(tileId);
+        this.broadcastDespawn(tileId);
+      }
+    } else {
+      if (!isConnected) {
+        console.log('Tile must be connected to existing base or tiles');
+        return false;
+      }
     }
 
     // Deduct cost and create building
@@ -550,6 +602,8 @@ export class Game {
       id: generateEntityId(),
       type: buildingType,
       tile,
+      width,
+      height,
       ownerId: playerId,
       health,
       maxHealth: health,
@@ -706,14 +760,14 @@ export class Game {
       }
     }
     
-    // Check for buildings (considering their size)
+    // Check for buildings (considering their size using width/height)
     for (const building of this.state.buildings.values()) {
       if (building.type === 'tile') continue;
-      const size = building.type === 'base' ? 2 : building.type === 'factory' ? 1.8 : 1.5;
-      const halfSize = size / 2;
+      const width = building.width || 1;
+      const height = building.height || 1;
       
-      if (tile.x >= building.tile.x - halfSize && tile.x < building.tile.x + halfSize + 1 &&
-          tile.y >= building.tile.y - halfSize && tile.y < building.tile.y + halfSize + 1) {
+      if (tile.x >= building.tile.x && tile.x < building.tile.x + width &&
+          tile.y >= building.tile.y && tile.y < building.tile.y + height) {
         return false;
       }
     }
@@ -771,11 +825,11 @@ export class Game {
   private isTileOccupiedByBuilding(tile: GridPos): boolean {
     for (const building of this.state.buildings.values()) {
       if (building.type === 'tile') continue;
-      const size = building.type === 'base' ? 2 : building.type === 'factory' ? 1.8 : 1.5;
-      const halfSize = size / 2;
+      const width = building.width || 1;
+      const height = building.height || 1;
       
-      if (tile.x >= building.tile.x - halfSize && tile.x < building.tile.x + halfSize + 1 &&
-          tile.y >= building.tile.y - halfSize && tile.y < building.tile.y + halfSize + 1) {
+      if (tile.x >= building.tile.x && tile.x < building.tile.x + width &&
+          tile.y >= building.tile.y && tile.y < building.tile.y + height) {
         return true;
       }
     }
@@ -1080,6 +1134,13 @@ export class Game {
           resource.amount -= 1;
           harvState.carryingAmount += 1;
           harvState.lastHarvestTick = now;
+          
+          // Update visual stage based on remaining amount
+          const percentRemaining = resource.amount / resource.maxAmount;
+          const newStage = percentRemaining > 0.75 ? 0 : percentRemaining > 0.5 ? 1 : percentRemaining > 0.25 ? 2 : 3;
+          if (newStage !== resource.stage) {
+            resource.stage = newStage;
+          }
           
           console.log(`🚜 Harvested 1 gold. Carrying: ${harvState.carryingAmount}/${GAME_CONSTANTS.HARVESTER.capacity}. Resource remaining: ${resource.amount}`);
           

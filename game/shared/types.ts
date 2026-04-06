@@ -57,6 +57,8 @@ export type BuildingState = {
   id: EntityId;
   type: EntityType;
   tile: GridPos;
+  width: number;  // footprint width in tiles
+  height: number; // footprint height in tiles
   ownerId: PlayerId;
   health: number;
   maxHealth: number;
@@ -73,6 +75,8 @@ export type ResourceState = {
   id: EntityId;
   tile: GridPos;
   amount: number;
+  maxAmount: number;
+  stage: number; // 0=full, 1=75%, 2=50%, 3=25%, 4=empty
 };
 
 // Player state
@@ -177,10 +181,10 @@ export const GAME_CONSTANTS = {
   HARVESTER: {
     cost: 100,
     health: 150,
-    speed: 0.6, // tiles per second (doubled)
-    capacity: 5,        // Carries 5 gold per trip
-    harvestTime: 10000, // 10 seconds to fully load (ms)
-    unloadTime: 5000,   // 5 seconds to unload at base (ms)
+    speed: 0.8, // tiles per second
+    capacity: 25,        // Carries 25 gold per trip (was 5)
+    harvestTime: 4000, // 4 seconds to fully load (was 10s)
+    unloadTime: 2000,   // 2 seconds to unload at base (was 5s)
     visionRadius: 3,
     trainTime: 5000,
   },
@@ -190,28 +194,36 @@ export const GAME_CONSTANTS = {
     health: 1000,
     visionRadius: 8,
     constructionTime: 0, // instant (spawns at game start)
+    width: 2,
+    height: 3,
   },
   BARRACKS: {
     cost: 200,
     health: 500,
     visionRadius: 4,
     constructionTime: 8000, // 8 seconds to build
+    width: 2,
+    height: 2,
   },
   FACTORY: {
     cost: 400,
     health: 600,
     visionRadius: 4,
     constructionTime: 12000, // 12 seconds to build
+    width: 2,
+    height: 2,
   },
   TILE: {
     cost: 10,
     health: 9999,
     visionRadius: 2,
     constructionTime: 3000, // 3 seconds to build
+    width: 1,
+    height: 1,
   },
 
-  RESOURCE_PER_POINT: 10,   // Each resource point has 10 gold
-  RESOURCE_POINTS_PER_CLUSTER: 9, // 3x3 cluster = 9 points
+  RESOURCE_PER_POINT: 100,   // Each resource point has 100 gold (was 10)
+  RESOURCE_POINTS_PER_CLUSTER: 9, // 3x3 cluster = 9 points = 900 gold total
   HARVEST_RATE: 10, // per trip (legacy, use HARVESTER.capacity)
   
   // Colors for players

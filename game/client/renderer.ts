@@ -49,6 +49,8 @@ interface RenderEntity {
 interface RenderBuilding {
   group: THREE.Group;
   tile: GridPos;
+  width: number;
+  height: number;
   ownerId: PlayerId;
   type: string;
   constructionStage?: number;
@@ -57,6 +59,7 @@ interface RenderBuilding {
 interface RenderResource {
   group: THREE.Group;
   tile: GridPos;
+  stage: number;
 }
 
 interface Projectile {
@@ -368,24 +371,25 @@ function createBaseModel(teamColor: number): THREE.Group {
   const wallColor = 0xaaaaaa;
   const roofColor = new THREE.Color(teamColor).multiplyScalar(0.8).getHex();
 
-  // Foundation/platform
-  const foundGeo = new THREE.BoxGeometry(1.8, 0.08, 1.8);
+  // Foundation/platform (Base is 2x3 tiles)
+  const foundGeo = new THREE.BoxGeometry(1.95, 0.08, 2.95);
   const foundMat = new THREE.MeshStandardMaterial({ color: 0x666666, roughness: 0.9 });
   const foundation = new THREE.Mesh(foundGeo, foundMat);
   foundation.position.y = 0.04;
   group.add(foundation);
 
-  // Main building walls
-  const wallGeo = new THREE.BoxGeometry(1.5, 0.7, 1.5);
+  // Main building walls (stretch to fit the new foundation)
+  const wallGeo = new THREE.BoxGeometry(1.5, 0.7, 2.5);
   const wallMat = new THREE.MeshStandardMaterial({ color: wallColor, roughness: 0.8 });
   const walls = new THREE.Mesh(wallGeo, wallMat);
   walls.position.y = 0.43;
   group.add(walls);
 
-  // Roof (pyramid)
+  // Roof (pyramid stretched to fit)
   const roofGeo = new THREE.ConeGeometry(1.15, 0.5, 4);
   const roofMat = new THREE.MeshStandardMaterial({ color: roofColor, roughness: 0.6 });
   const roof = new THREE.Mesh(roofGeo, roofMat);
+  roof.scale.set(1, 1, 2.5/1.5);
   roof.position.y = 1.03;
   roof.rotation.y = Math.PI / 4;
   group.add(roof);
@@ -394,124 +398,139 @@ function createBaseModel(teamColor: number): THREE.Group {
   const doorGeo = new THREE.BoxGeometry(0.25, 0.35, 0.04);
   const doorMat = new THREE.MeshStandardMaterial({ color: 0x5c3d2e });
   const door = new THREE.Mesh(doorGeo, doorMat);
-  door.position.set(0, 0.26, -0.76);
+  door.position.set(0, 0.26, -1.26);
   group.add(door);
 
   // Windows (2 on front, 1 on each side)
   const winGeo = new THREE.BoxGeometry(0.15, 0.15, 0.04);
   const winMat = new THREE.MeshStandardMaterial({ color: 0x88ccff, emissive: 0x224466, emissiveIntensity: 0.3 });
+  
   const win1 = new THREE.Mesh(winGeo, winMat);
-  win1.position.set(-0.35, 0.55, -0.76);
+  win1.position.set(-0.35, 0.55, -1.26);
   group.add(win1);
+
   const win2 = new THREE.Mesh(winGeo, winMat);
-  win2.position.set(0.35, 0.55, -0.76);
+  win2.position.set(0.35, 0.55, -1.26);
   group.add(win2);
 
-  // Side windows
-  const sideWinGeo = new THREE.BoxGeometry(0.04, 0.15, 0.15);
-  const swin1 = new THREE.Mesh(sideWinGeo, winMat);
-  swin1.position.set(-0.76, 0.55, 0);
-  group.add(swin1);
-  const swin2 = new THREE.Mesh(sideWinGeo, winMat);
-  swin2.position.set(0.76, 0.55, 0);
-  group.add(swin2);
+  const win3 = new THREE.Mesh(winGeo, winMat);
+  win3.rotation.y = Math.PI / 2;
+  win3.position.set(-0.76, 0.55, 0);
+  group.add(win3);
 
-  // Flag pole
-  const poleGeo = new THREE.CylinderGeometry(0.015, 0.015, 0.6, 4);
-  const poleMat = new THREE.MeshStandardMaterial({ color: 0x888888, metalness: 0.5 });
-  const pole = new THREE.Mesh(poleGeo, poleMat);
-  pole.position.set(0, 1.55, 0);
-  group.add(pole);
+  const win4 = new THREE.Mesh(winGeo, winMat);
+  win4.rotation.y = Math.PI / 2;
+  win4.position.set(0.76, 0.55, 0);
+  group.add(win4);
 
-  // Flag
-  const flagGeo = new THREE.PlaneGeometry(0.25, 0.15);
-  const flagMat = new THREE.MeshBasicMaterial({ color: teamColor, side: THREE.DoubleSide });
-  const flag = new THREE.Mesh(flagGeo, flagMat);
-  flag.position.set(0.13, 1.75, 0);
-  group.add(flag);
-
-  // Team color stripe on building
-  const stripeGeo = new THREE.BoxGeometry(1.52, 0.06, 1.52);
-  const stripeMat = new THREE.MeshStandardMaterial({ color: teamColor });
-  const stripe = new THREE.Mesh(stripeGeo, stripeMat);
-  stripe.position.y = 0.75;
-  group.add(stripe);
+  // Antenna
+  const antGeo = new THREE.CylinderGeometry(0.02, 0.02, 0.8);
+  const antMat = new THREE.MeshStandardMaterial({ color: 0x333333 });
+  const antenna = new THREE.Mesh(antGeo, antMat);
+  antenna.position.set(-0.4, 1.4, -0.4);
+  group.add(antenna);
 
   return group;
 }
 
 function createBarracksModel(teamColor: number, constructionStage: number = 4): THREE.Group {
   const group = new THREE.Group();
-  const wallColor = 0x7a6b5a;
-  const roofColor = 0x4a5a3a;
+  const wallColor = 0x8b9dc3;
+  const roofColor = new THREE.Color(teamColor).multiplyScalar(0.7).getHex();
 
-  if (constructionStage >= 1) {
-    const foundGeo = new THREE.BoxGeometry(1.4, 0.06, 1.4);
-    const foundMat = new THREE.MeshStandardMaterial({ color: 0x555555 });
+  if (constructionStage >= 0) {
+    const foundGeo = new THREE.BoxGeometry(1.95, 0.08, 1.95);
+    const foundMat = new THREE.MeshStandardMaterial({ color: 0x4a4a4a, roughness: 0.9 });
     const foundation = new THREE.Mesh(foundGeo, foundMat);
     foundation.position.y = 0.03;
     group.add(foundation);
   }
 
   if (constructionStage >= 2) {
-    const wallGeo = new THREE.BoxGeometry(1.2, 0.5, 1.2);
-    const wallMat = new THREE.MeshStandardMaterial({ color: wallColor, roughness: 0.9, transparent: true, opacity: 0.7 });
+    const wallGeo = new THREE.BoxGeometry(1.6, 0.6, 1.6);
+    const wallMat = new THREE.MeshStandardMaterial({ color: wallColor, roughness: 0.85, transparent: true, opacity: 0.75 });
     const walls = new THREE.Mesh(wallGeo, wallMat);
-    walls.position.y = 0.31;
+    walls.position.y = 0.35;
     group.add(walls);
+
+    const trimGeo = new THREE.BoxGeometry(1.62, 0.08, 1.62);
+    const trimMat = new THREE.MeshStandardMaterial({ color: 0x333333 });
+    const trim = new THREE.Mesh(trimGeo, trimMat);
+    trim.position.y = 0.68;
+    group.add(trim);
   }
 
   if (constructionStage >= 3) {
-    const roofGeo = new THREE.BoxGeometry(1.3, 0.06, 1.3);
-    const roofMat = new THREE.MeshStandardMaterial({ color: roofColor, transparent: true, opacity: 0.8 });
+    const roofGeo = new THREE.BoxGeometry(1.7, 0.15, 1.7);
+    const roofMat = new THREE.MeshStandardMaterial({ color: 0x2c2c2c, roughness: 0.7 });
     const roof = new THREE.Mesh(roofGeo, roofMat);
-    roof.position.y = 0.58;
+    roof.position.y = 0.8;
     group.add(roof);
 
-    const ridgeGeo = new THREE.BoxGeometry(0.2, 0.08, 1.3);
-    const ridge = new THREE.Mesh(ridgeGeo, roofMat);
-    ridge.position.y = 0.63;
-    group.add(ridge);
+    const edgeGeo = new THREE.BoxGeometry(1.75, 0.05, 1.75);
+    const edgeMat = new THREE.MeshStandardMaterial({ color: roofColor });
+    const edge = new THREE.Mesh(edgeGeo, edgeMat);
+    edge.position.y = 0.88;
+    group.add(edge);
   }
 
   if (constructionStage >= 4) {
-    const doorGeo = new THREE.BoxGeometry(0.35, 0.35, 0.04);
-    const doorMat = new THREE.MeshStandardMaterial({ color: 0x3d2e1e });
+    const doorGeo = new THREE.BoxGeometry(0.5, 0.55, 0.08);
+    const doorMat = new THREE.MeshStandardMaterial({ color: 0x1a1a1a });
     const door = new THREE.Mesh(doorGeo, doorMat);
-    door.position.set(0, 0.24, -0.61);
+    door.position.set(0, 0.32, -0.72);
     group.add(door);
 
-    const bagGeo = new THREE.CylinderGeometry(0.06, 0.07, 0.15, 6);
-    const bagMat = new THREE.MeshStandardMaterial({ color: 0x9e8e6e, roughness: 1.0 });
-    for (let i = -2; i <= 2; i++) {
-      const bag = new THREE.Mesh(bagGeo, bagMat);
-      bag.rotation.z = Math.PI / 2;
-      bag.position.set(i * 0.15, 0.07, -0.75);
-      group.add(bag);
+    const frameGeo = new THREE.BoxGeometry(0.56, 0.6, 0.04);
+    const frameMat = new THREE.MeshStandardMaterial({ color: 0x555555 });
+    const frame = new THREE.Mesh(frameGeo, frameMat);
+    frame.position.set(0, 0.32, -0.74);
+    group.add(frame);
+
+    const winGeo = new THREE.BoxGeometry(0.25, 0.2, 0.06);
+    const winMat = new THREE.MeshStandardMaterial({ color: 0x87ceeb, emissive: 0x1a3a52, emissiveIntensity: 0.5 });
+    
+    const winPositions = [[-0.5, 0.55], [0.5, 0.55], [-0.5, 0.15], [0.5, 0.15]];
+    for (const [wx, wy] of winPositions) {
+      const win = new THREE.Mesh(winGeo, winMat);
+      win.position.set(wx, wy, 0.72);
+      group.add(win);
     }
+
+    const flagGeo = new THREE.BoxGeometry(0.3, 0.2, 0.02);
+    const flagMat = new THREE.MeshStandardMaterial({ color: teamColor });
+    const flag = new THREE.Mesh(flagGeo, flagMat);
+    flag.position.set(-0.6, 1.0, -0.72);
+    group.add(flag);
+
+    const poleGeo = new THREE.CylinderGeometry(0.02, 0.02, 0.5);
+    const poleMat = new THREE.MeshStandardMaterial({ color: 0x333333 });
+    const pole = new THREE.Mesh(poleGeo, poleMat);
+    pole.position.set(-0.6, 0.85, -0.72);
+    group.add(pole);
   }
 
   if (constructionStage < 4) {
     const craneMat = new THREE.MeshStandardMaterial({ color: 0xffaa00, roughness: 0.5 });
-    const cranePoleGeo = new THREE.CylinderGeometry(0.02, 0.02, 1.5, 6);
+    const cranePoleGeo = new THREE.CylinderGeometry(0.025, 0.025, 1.8, 6);
     const cranePole = new THREE.Mesh(cranePoleGeo, craneMat);
-    cranePole.position.set(0.5, 0.75, 0.5);
+    cranePole.position.set(0.5, 0.9, 0.5);
     group.add(cranePole);
 
-    const craneArmGeo = new THREE.BoxGeometry(0.8, 0.04, 0.04);
+    const craneArmGeo = new THREE.BoxGeometry(0.7, 0.05, 0.05);
     const craneArm = new THREE.Mesh(craneArmGeo, craneMat);
-    craneArm.position.set(0.1, 1.5, 0.5);
+    craneArm.position.set(0.1, 1.8, 0.5);
     group.add(craneArm);
 
-    const cableGeo = new THREE.CylinderGeometry(0.005, 0.005, 0.5, 4);
+    const cableGeo = new THREE.CylinderGeometry(0.006, 0.006, 0.5, 4);
     const cableMat = new THREE.MeshStandardMaterial({ color: 0x888888 });
     const cable = new THREE.Mesh(cableGeo, cableMat);
-    cable.position.set(-0.2, 1.25, 0.5);
+    cable.position.set(-0.25, 1.55, 0.5);
     group.add(cable);
 
-    const hookGeo = new THREE.BoxGeometry(0.08, 0.08, 0.08);
+    const hookGeo = new THREE.BoxGeometry(0.1, 0.1, 0.1);
     const hook = new THREE.Mesh(hookGeo, craneMat);
-    hook.position.set(-0.2, 1.0, 0.5);
+    hook.position.set(-0.25, 1.3, 0.5);
     group.add(hook);
   }
 
@@ -520,15 +539,61 @@ function createBarracksModel(teamColor: number, constructionStage: number = 4): 
 
 function createFactoryModel(teamColor: number, constructionStage: number = 4): THREE.Group {
   const group = new THREE.Group();
-  const wallColor = 0x6a6a72;
-  const metalColor = 0x888888;
+  const wallColor = 0x999999;
+  const metalColor = 0x777777;
+  const roofColor = new THREE.Color(teamColor).multiplyScalar(0.6).getHex();
 
-  if (constructionStage >= 1) {
-    const foundGeo = new THREE.BoxGeometry(1.6, 0.06, 1.6);
-    const foundMat = new THREE.MeshStandardMaterial({ color: 0x555555 });
+  if (constructionStage >= 0) {
+    // Foundation (2x2 footprint)
+    const foundGeo = new THREE.BoxGeometry(1.95, 0.08, 1.95);
+    const foundMat = new THREE.MeshStandardMaterial({ color: 0x444444, roughness: 0.8 });
     const foundation = new THREE.Mesh(foundGeo, foundMat);
     foundation.position.y = 0.03;
     group.add(foundation);
+  }
+
+  if (constructionStage >= 2) {
+    const wallGeo = new THREE.BoxGeometry(1.5, 0.5, 1.5);
+    const wallMat = new THREE.MeshStandardMaterial({ color: wallColor, roughness: 0.9, transparent: true, opacity: 0.7 });
+    const walls = new THREE.Mesh(wallGeo, wallMat);
+    walls.position.y = 0.31;
+    group.add(walls);
+
+    const chimneyGeo = new THREE.CylinderGeometry(0.15, 0.2, 0.8);
+    const chimneyMat = new THREE.MeshStandardMaterial({ color: 0x555555 });
+    const chimney = new THREE.Mesh(chimneyGeo, chimneyMat);
+    chimney.position.set(0.4, 0.4, -0.4);
+    group.add(chimney);
+  }
+
+  if (constructionStage >= 3) {
+    const roofGeo = new THREE.BoxGeometry(1.6, 0.06, 1.6);
+    const roofMat = new THREE.MeshStandardMaterial({ color: roofColor, transparent: true, opacity: 0.8 });
+    const roof = new THREE.Mesh(roofGeo, roofMat);
+    roof.position.y = 0.58;
+    group.add(roof);
+
+    const ridgeGeo = new THREE.BoxGeometry(0.2, 0.08, 1.6);
+    const ridge = new THREE.Mesh(ridgeGeo, roofMat);
+    ridge.position.y = 0.63;
+    group.add(ridge);
+  }
+
+  if (constructionStage >= 4) {
+    const doorGeo = new THREE.BoxGeometry(0.5, 0.4, 0.04);
+    const doorMat = new THREE.MeshStandardMaterial({ color: 0x333333 });
+    const door = new THREE.Mesh(doorGeo, doorMat);
+    door.position.set(0, 0.24, -0.76);
+    group.add(door);
+
+    const bagGeo = new THREE.CylinderGeometry(0.06, 0.07, 0.15, 6);
+    const bagMat = new THREE.MeshStandardMaterial({ color: 0x9e8e6e, roughness: 1.0 });
+    for (let i = -2; i <= 2; i++) {
+      const bag = new THREE.Mesh(bagGeo, bagMat);
+      bag.rotation.z = Math.PI / 2;
+      bag.position.set(i * 0.15, 0.07, -0.85);
+      group.add(bag);
+    }
   }
 
   if (constructionStage >= 2) {
@@ -643,10 +708,9 @@ function createHealthBar(): THREE.Group {
   return group;
 }
 
-function createResourceModel(): THREE.Group {
+function createResourceModel(stage: number = 0): THREE.Group {
   const group = new THREE.Group();
 
-  // Crystal cluster - multiple angled crystals
   const crystalColor = 0xf1c40f;
   const crystalEmissive = 0xf39c12;
   
@@ -666,34 +730,56 @@ function createResourceModel(): THREE.Group {
     return crystal;
   };
 
-  // Main tall crystal
-  group.add(createCrystal(0, 0, 0.45, 0.12, 0, 0));
-  // Surrounding smaller crystals
-  group.add(createCrystal(0.15, 0.08, 0.3, 0.08, 0.2, 0.5));
-  group.add(createCrystal(-0.12, 0.1, 0.28, 0.07, -0.15, 1.2));
-  group.add(createCrystal(0.05, -0.15, 0.25, 0.06, 0.1, 2.1));
-  group.add(createCrystal(-0.1, -0.08, 0.2, 0.06, -0.2, 3.0));
+  // Stage 0: Full cluster (5 crystals, tall)
+  // Stage 1: 75% (4 crystals, slightly shorter)
+  // Stage 2: 50% (3 crystals, medium)
+  // Stage 3: 25% (2 crystals, short)
+  // Stage 4: Empty (rock base only, no crystals)
+  
+  if (stage === 0) {
+    group.add(createCrystal(0, 0, 0.45, 0.12, 0, 0));
+    group.add(createCrystal(0.15, 0.08, 0.3, 0.08, 0.2, 0.5));
+    group.add(createCrystal(-0.12, 0.1, 0.28, 0.07, -0.15, 1.2));
+    group.add(createCrystal(0.05, -0.15, 0.25, 0.06, 0.1, 2.1));
+    group.add(createCrystal(-0.1, -0.08, 0.2, 0.06, -0.2, 3.0));
+  } else if (stage === 1) {
+    group.add(createCrystal(0, 0, 0.38, 0.1, 0, 0));
+    group.add(createCrystal(0.15, 0.08, 0.25, 0.07, 0.2, 0.5));
+    group.add(createCrystal(-0.12, 0.1, 0.22, 0.06, -0.15, 1.2));
+    group.add(createCrystal(0.05, -0.15, 0.2, 0.05, 0.1, 2.1));
+  } else if (stage === 2) {
+    group.add(createCrystal(0, 0, 0.3, 0.09, 0, 0));
+    group.add(createCrystal(0.12, 0.06, 0.22, 0.06, 0.15, 0.8));
+    group.add(createCrystal(-0.1, 0.08, 0.18, 0.05, -0.1, 1.5));
+  } else if (stage === 3) {
+    group.add(createCrystal(0, 0, 0.2, 0.07, 0, 0));
+    group.add(createCrystal(0.08, 0.04, 0.15, 0.05, 0.1, 0.6));
+  }
 
-  // Rock base
-  const rockGeo = new THREE.DodecahedronGeometry(0.18, 0);
+  // Rock base - gets slightly smaller as resource depletes
+  const rockScale = stage === 4 ? 0.6 : 1.0 - stage * 0.08;
+  const rockGeo = new THREE.DodecahedronGeometry(0.18 * rockScale, 0);
   const rockMat = new THREE.MeshStandardMaterial({ color: 0x7a6b5a, roughness: 1.0 });
   const rock = new THREE.Mesh(rockGeo, rockMat);
-  rock.position.y = 0.05;
+  rock.position.y = 0.05 * rockScale;
   rock.scale.set(1, 0.5, 1);
   group.add(rock);
 
-  // Glow ring on ground
-  const glowGeo = new THREE.RingGeometry(0.2, 0.3, 16);
-  const glowMat = new THREE.MeshBasicMaterial({
-    color: 0xf1c40f,
-    transparent: true,
-    opacity: 0.3,
-    side: THREE.DoubleSide,
-  });
-  const glow = new THREE.Mesh(glowGeo, glowMat);
-  glow.rotation.x = -Math.PI / 2;
-  glow.position.y = 0.01;
-  group.add(glow);
+  // Glow ring - fades as resource depletes
+  if (stage < 4) {
+    const glowOpacity = stage === 0 ? 0.3 : stage === 1 ? 0.2 : stage === 2 ? 0.12 : 0.06;
+    const glowGeo = new THREE.RingGeometry(0.2, 0.3, 16);
+    const glowMat = new THREE.MeshBasicMaterial({
+      color: 0xf1c40f,
+      transparent: true,
+      opacity: glowOpacity,
+      side: THREE.DoubleSide,
+    });
+    const glow = new THREE.Mesh(glowGeo, glowMat);
+    glow.rotation.x = -Math.PI / 2;
+    glow.position.y = 0.01;
+    group.add(glow);
+  }
 
   return group;
 }
@@ -1097,9 +1183,9 @@ export class Renderer {
         }
 
         group.position.set(
-          building.tile.x + 0.5,
+          building.tile.x + (building.width || 1) / 2,
           0,
-          building.tile.y + 0.5
+          building.tile.y + (building.height || 1) / 2
         );
 
         if (building.type !== 'tile' && stage === 4) {
@@ -1116,6 +1202,8 @@ export class Renderer {
         this.buildingsData.set(building.id, {
           group,
           tile: { ...building.tile },
+          width: building.width || 1,
+          height: building.height || 1,
           ownerId: building.ownerId,
           type: building.type,
         });
@@ -1143,9 +1231,9 @@ export class Renderer {
             }
             
             newGroup.position.set(
-              building.tile.x + 0.5,
+              building.tile.x + (building.width || 1) / 2,
               0,
-              building.tile.y + 0.5
+              building.tile.y + (building.height || 1) / 2
             );
             
             if (building.type !== 'tile' && stage === 4) {
@@ -1162,6 +1250,8 @@ export class Renderer {
             this.buildingsData.set(building.id, {
               group: newGroup,
               tile: { ...building.tile },
+              width: building.width || 1,
+              height: building.height || 1,
               ownerId: building.ownerId,
               type: building.type,
               constructionStage: stage,
@@ -1206,7 +1296,7 @@ export class Renderer {
     // Create new resources
     for (const resource of resources) {
       if (!this.resourcesData.has(resource.id)) {
-        const group = createResourceModel();
+        const group = createResourceModel(resource.stage);
         
         group.position.set(
           resource.tile.x + 0.5,
@@ -1218,7 +1308,27 @@ export class Renderer {
         this.resourcesData.set(resource.id, {
           group,
           tile: { ...resource.tile },
+          stage: resource.stage,
         });
+      } else {
+        const rData = this.resourcesData.get(resource.id);
+        if (rData && rData.stage !== resource.stage) {
+          this.scene.remove(rData.group);
+          
+          const newGroup = createResourceModel(resource.stage);
+          newGroup.position.set(
+            resource.tile.x + 0.5,
+            0,
+            resource.tile.y + 0.5
+          );
+          
+          this.scene.add(newGroup);
+          this.resourcesData.set(resource.id, {
+            group: newGroup,
+            tile: { ...resource.tile },
+            stage: resource.stage,
+          });
+        }
       }
     }
   }
@@ -1349,9 +1459,13 @@ export class Renderer {
     }
   }
 
-  showSelectionAt(gridPos: GridPos, isValid?: boolean): void {
+  showSelectionAt(gridPos: GridPos, isValid?: boolean, width: number = 1, height: number = 1): void {
     if (this.selectionBox) {
-      this.selectionBox.position.set(gridPos.x + 0.5, 0.05, gridPos.y + 0.5);
+      // Update scale to match building dimensions
+      this.selectionBox.scale.set(width, 1, height);
+      
+      // Center the selection box based on dimensions
+      this.selectionBox.position.set(gridPos.x + width / 2, 0.05, gridPos.y + height / 2);
       
       const material = this.selectionBox.material as THREE.MeshBasicMaterial;
       if (isValid === true) {
@@ -1625,7 +1739,10 @@ export class Renderer {
 
   getBuildingAtGrid(gridPos: GridPos): { id: EntityId; type: string; ownerId: PlayerId } | null {
     for (const [id, building] of this.buildingsData) {
-      if (building.tile.x === gridPos.x && building.tile.y === gridPos.y) {
+      const width = building.width || 1;
+      const height = building.height || 1;
+      if (gridPos.x >= building.tile.x && gridPos.x < building.tile.x + width &&
+          gridPos.y >= building.tile.y && gridPos.y < building.tile.y + height) {
         return { id, type: building.type, ownerId: building.ownerId };
       }
     }
