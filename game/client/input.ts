@@ -23,6 +23,7 @@ const BUILDING_ACTIONS: Record<string, BuildingAction[]> = {
     { id: 'harvester', label: 'Harvester', icon: '🚜', cost: GAME_CONSTANTS.HARVESTER.cost, action: 'train', type: 'harvester' },
     { id: 'barracks', label: 'Barracks', icon: '🏠', cost: GAME_CONSTANTS.BARRACKS.cost, action: 'build', type: 'barracks' },
     { id: 'factory', label: 'Factory', icon: '🏭', cost: GAME_CONSTANTS.FACTORY.cost, action: 'build', type: 'factory' },
+    { id: 'turret', label: 'Turret', icon: '🔫', cost: GAME_CONSTANTS.TURRET.cost, action: 'build', type: 'turret' },
     { id: 'tile', label: 'Tile', icon: '🔲', cost: GAME_CONSTANTS.TILE.cost, action: 'build', type: 'tile' },
   ],
   barracks: [
@@ -300,6 +301,7 @@ export class InputHandler {
       base: '🏰 Base Principal',
       barracks: '🏠 Barracas',
       factory: '🏭 Fábrica',
+      turret: '🔫 Torreta',
     };
     title.textContent = typeNames[buildingType] || buildingType;
     

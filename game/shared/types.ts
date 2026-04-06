@@ -12,7 +12,7 @@ export type GridPos = {
 };
 
 // Entity types
-export type EntityType = 'base' | 'barracks' | 'factory' | 'harvester' | 'soldier' | 'tank' | 'resource' | 'tile';
+export type EntityType = 'base' | 'barracks' | 'factory' | 'turret' | 'harvester' | 'soldier' | 'tank' | 'resource' | 'tile';
 
 // Harvester state for automatic harvesting
 export type HarvesterState = {
@@ -68,6 +68,7 @@ export type BuildingState = {
   constructionTimer: number; // elapsed time in ms (construction progress)
   constructionDuration: number; // total time to build in ms
   constructionStage: number; // 0-4, 4 = complete
+  lastAttackTime?: number; // timestamp of last attack (for turrets)
 };
 
 // Resource node
@@ -212,6 +213,17 @@ export const GAME_CONSTANTS = {
     constructionTime: 12000, // 12 seconds to build
     width: 2,
     height: 2,
+  },
+  TURRET: {
+    cost: 150,
+    health: 200,
+    visionRadius: 5,
+    constructionTime: 6000, // 6 seconds to build
+    width: 1,
+    height: 1,
+    damage: 15,
+    attackCooldown: 800, // ms between attacks
+    range: 2, // shorter range - soldiers are at range 2, tanks at range 3
   },
   TILE: {
     cost: 10,

@@ -483,6 +483,12 @@ export class Game {
         visionRadius = GAME_CONSTANTS.FACTORY.visionRadius;
         constructionDuration = GAME_CONSTANTS.FACTORY.constructionTime;
         break;
+      case 'turret':
+        cost = GAME_CONSTANTS.TURRET.cost;
+        health = GAME_CONSTANTS.TURRET.health;
+        visionRadius = GAME_CONSTANTS.TURRET.visionRadius;
+        constructionDuration = GAME_CONSTANTS.TURRET.constructionTime;
+        break;
       case 'tile':
         cost = GAME_CONSTANTS.TILE.cost;
         health = GAME_CONSTANTS.TILE.health;
@@ -501,6 +507,9 @@ export class Game {
     } else if (buildingType === 'factory') {
       width = GAME_CONSTANTS.FACTORY.width;
       height = GAME_CONSTANTS.FACTORY.height;
+    } else if (buildingType === 'turret') {
+      width = GAME_CONSTANTS.TURRET.width;
+      height = GAME_CONSTANTS.TURRET.height;
     } else if (buildingType === 'tile') {
       width = GAME_CONSTANTS.TILE.width;
       height = GAME_CONSTANTS.TILE.height;
@@ -1346,48 +1355,52 @@ export class Game {
       }
     }
     
-    // Third pass: auto-attack nearby enemies
-    for (const unit of this.state.units.values()) {
-      if (unit.type === 'harvester') continue;
-      if (unit.combatState?.isAttacking) continue;
-      if (unit.targetTile) continue;
-      
-      const range = this.getUnitRange(unit.type);
-      let nearestEnemy: { id: EntityId; tile: GridPos; type: 'unit' | 'building' } | null = null;
-      let nearestDist = Infinity;
-      
-      for (const other of this.state.units.values()) {
-        if (other.ownerId === unit.ownerId) continue;
-        const dist = gridDistance(unit.tile, other.tile);
-        if (dist <= range && dist < nearestDist) {
-          nearestDist = dist;
-          nearestEnemy = { id: other.id, tile: other.tile, type: 'unit' };
-        }
-      }
-      
-      for (const building of this.state.buildings.values()) {
-        if (building.ownerId === unit.ownerId) continue;
-        if (building.type === 'tile') continue;
-        if (building.type === 'base' && this.isBaseInvulnerable(building.ownerId)) continue;
-        const dist = gridDistance(unit.tile, building.tile);
-        if (dist <= range && dist < nearestDist) {
-          nearestDist = dist;
-          nearestEnemy = { id: building.id, tile: building.tile, type: 'building' };
-        }
-      }
-      
-      if (nearestEnemy) {
-        unit.combatState = {
-          attackTargetId: nearestEnemy.id,
-          attackTargetType: nearestEnemy.type,
-          isAttacking: true,
-          lastAttackTick: now,
-        };
-        console.log(`🤖 Unit ${unit.id} auto-attacking ${nearestEnemy.type} ${nearestEnemy.id}`);
+    // Third pass: turrets auto-attack nearby enemy units (not buildings)
+    for (const building of this.state.buildings.values()) {
+      if (building.type === 'turret' && building.constructionStage >= 4) {
+        this.processTurretAttack(building, now);
       }
     }
   }
-  
+
+  private processTurretAttack(turret: BuildingState, now: number): void {
+    const range = GAME_CONSTANTS.TURRET.range;
+    const damage = GAME_CONSTANTS.TURRET.damage;
+    const cooldown = GAME_CONSTANTS.TURRET.attackCooldown;
+    
+    // Find closest enemy unit in range
+    let closestEnemy: UnitState | null = null;
+    let closestDist = Infinity;
+    
+    for (const unit of this.state.units.values()) {
+      if (unit.ownerId === turret.ownerId) continue;
+      
+      const dist = gridDistance(turret.tile, unit.tile);
+      if (dist <= range && dist < closestDist) {
+        closestDist = dist;
+        closestEnemy = unit;
+      }
+    }
+    
+    if (!closestEnemy) return;
+    
+    // Check cooldown
+    const lastAttack = turret.lastAttackTime || 0;
+    if (now - lastAttack < cooldown) return;
+    
+    // Attack!
+    closestEnemy.health -= damage;
+    turret.lastAttackTime = now;
+    console.log(`🔫 Turret attacks ${closestEnemy.type} for ${damage} damage. Target HP: ${closestEnemy.health}`);
+    
+    // Check if enemy died
+    if (closestEnemy.health <= 0) {
+      console.log(`💀 ${closestEnemy.type} destroyed by turret`);
+      this.state.units.delete(closestEnemy.id);
+      this.broadcastDespawn(closestEnemy.id);
+    }
+  }
+
   private isBaseInvulnerable(playerId: PlayerId): boolean {
     let nonBaseCount = 0;
     for (const building of this.state.buildings.values()) {

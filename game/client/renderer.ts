@@ -389,6 +389,78 @@ function createTileModel(teamColor: number): THREE.Group {
   return group;
 }
 
+function createTurretModel(teamColor: number, constructionStage: number = 4): THREE.Group {
+  const group = new THREE.Group();
+  const baseColor = 0x4a4a4a;
+  const accentColor = teamColor;
+  
+  // Foundation
+  const foundGeo = new THREE.BoxGeometry(0.9, 0.1, 0.9);
+  const foundMat = new THREE.MeshStandardMaterial({ color: 0x333333, roughness: 0.9 });
+  const foundation = new THREE.Mesh(foundGeo, foundMat);
+  foundation.position.y = 0.05;
+  group.add(foundation);
+  
+  if (constructionStage >= 2) {
+    const baseGeo = new THREE.CylinderGeometry(0.35, 0.4, 0.2, 8);
+    const baseMat = new THREE.MeshStandardMaterial({ color: baseColor, roughness: 0.7 });
+    const base = new THREE.Mesh(baseGeo, baseMat);
+    base.position.y = 0.2;
+    group.add(base);
+  }
+  
+  if (constructionStage >= 3) {
+    const headGeo = new THREE.BoxGeometry(0.25, 0.15, 0.35);
+    const headMat = new THREE.MeshStandardMaterial({ color: 0x5a5a5a, roughness: 0.6 });
+    const head = new THREE.Mesh(headGeo, headMat);
+    head.position.set(0, 0.38, 0.05);
+    group.add(head);
+    
+    const barrelGeo = new THREE.CylinderGeometry(0.03, 0.04, 0.4, 8);
+    const barrelMat = new THREE.MeshStandardMaterial({ color: 0x222222, metalness: 0.5 });
+    const barrel = new THREE.Mesh(barrelGeo, barrelMat);
+    barrel.rotation.x = Math.PI / 2;
+    barrel.position.set(0, 0.38, 0.3);
+    group.add(barrel);
+  }
+  
+  if (constructionStage >= 4) {
+    const dishGeo = new THREE.ConeGeometry(0.12, 0.08, 8);
+    const dishMat = new THREE.MeshStandardMaterial({ color: accentColor });
+    const dish = new THREE.Mesh(dishGeo, dishMat);
+    dish.position.set(0, 0.52, 0);
+    group.add(dish);
+    
+    const lightGeo = new THREE.SphereGeometry(0.03, 8, 8);
+    const lightMat = new THREE.MeshStandardMaterial({ color: 0x00ff00, emissive: 0x00ff00, emissiveIntensity: 0.8 });
+    const light = new THREE.Mesh(lightGeo, lightMat);
+    light.position.set(0.15, 0.48, 0.1);
+    group.add(light);
+    
+    const ringGeo = new THREE.RingGeometry(0.2, 0.25, 16);
+    const ringMat = new THREE.MeshBasicMaterial({ color: accentColor, side: THREE.DoubleSide, transparent: true, opacity: 0.5 });
+    const ring = new THREE.Mesh(ringGeo, ringMat);
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.y = 0.1;
+    group.add(ring);
+  }
+  
+  if (constructionStage < 4) {
+    const craneMat = new THREE.MeshStandardMaterial({ color: 0xffaa00, roughness: 0.5 });
+    const cranePoleGeo = new THREE.CylinderGeometry(0.02, 0.02, 1.0, 6);
+    const cranePole = new THREE.Mesh(cranePoleGeo, craneMat);
+    cranePole.position.set(0.3, 0.5, 0.3);
+    group.add(cranePole);
+    
+    const craneArmGeo = new THREE.BoxGeometry(0.4, 0.03, 0.03);
+    const craneArm = new THREE.Mesh(craneArmGeo, craneMat);
+    craneArm.position.set(0.1, 1.0, 0.3);
+    group.add(craneArm);
+  }
+  
+  return group;
+}
+
 function createBaseModel(teamColor: number): THREE.Group {
   const group = new THREE.Group();
   const wallColor = 0x8a8a8a;
@@ -1310,6 +1382,9 @@ export class Renderer {
           case 'factory':
             group = createFactoryModel(teamColor, stage);
             break;
+          case 'turret':
+            group = createTurretModel(teamColor, stage);
+            break;
           case 'tile':
             group = createTileModel(teamColor);
             break;
@@ -1341,6 +1416,7 @@ export class Renderer {
           height: building.height || 1,
           ownerId: building.ownerId,
           type: building.type,
+          constructionStage: building.constructionStage,
         });
       } else {
         const bData = this.buildingsData.get(building.id);
@@ -1360,6 +1436,9 @@ export class Renderer {
                 break;
               case 'factory':
                 newGroup = createFactoryModel(teamColor, stage);
+                break;
+              case 'turret':
+                newGroup = createTurretModel(teamColor, stage);
                 break;
               default:
                 newGroup = bData.group;
