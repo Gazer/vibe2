@@ -340,28 +340,51 @@ function createHarvesterModel(teamColor: number): THREE.Group {
 function createTileModel(teamColor: number): THREE.Group {
   const group = new THREE.Group();
   
-  // A flat 1x1 tile that shows ownership
-  const planeGeo = new THREE.PlaneGeometry(0.96, 0.96);
-  const planeMat = new THREE.MeshStandardMaterial({ 
-    color: teamColor,
-    transparent: true,
-    opacity: 0.3,
-    roughness: 0.9,
-    depthWrite: false
+  // Concrete slab base
+  const slabGeo = new THREE.BoxGeometry(0.98, 0.08, 0.98);
+  const slabMat = new THREE.MeshStandardMaterial({ 
+    color: 0x808080,
+    roughness: 0.95,
+    metalness: 0.0
   });
-  const plane = new THREE.Mesh(planeGeo, planeMat);
-  plane.rotation.x = -Math.PI / 2;
-  plane.position.y = 0.02; // slightly above ground
+  const slab = new THREE.Mesh(slabGeo, slabMat);
+  slab.position.y = 0.04;
+  group.add(slab);
   
-  // Add a thin border
-  const borderGeo = new THREE.EdgesGeometry(planeGeo);
-  const borderMat = new THREE.LineBasicMaterial({ color: teamColor, linewidth: 2 });
-  const border = new THREE.LineSegments(borderGeo, borderMat);
-  border.rotation.x = -Math.PI / 2;
-  border.position.y = 0.021;
+  // Top surface with team color tint
+  const topGeo = new THREE.BoxGeometry(0.95, 0.02, 0.95);
+  const tintColor = new THREE.Color(teamColor).multiplyScalar(0.6).getHex();
+  const topMat = new THREE.MeshStandardMaterial({ 
+    color: tintColor,
+    roughness: 0.85,
+    metalness: 0.0
+  });
+  const top = new THREE.Mesh(topGeo, topMat);
+  top.position.y = 0.09;
+  group.add(top);
   
-  group.add(plane);
-  group.add(border);
+  // Corner markers to define edges clearly
+  const markerGeo = new THREE.BoxGeometry(0.08, 0.03, 0.08);
+  const markerMat = new THREE.MeshStandardMaterial({ color: 0x333333, roughness: 0.7 });
+  const corners = [[-0.4, -0.4], [0.4, -0.4], [-0.4, 0.4], [0.4, 0.4]];
+  for (const [cx, cz] of corners) {
+    const marker = new THREE.Mesh(markerGeo, markerMat);
+    marker.position.set(cx, 0.115, cz);
+    group.add(marker);
+  }
+  
+  // Subtle grid lines on top
+  const lineGeo = new THREE.PlaneGeometry(0.9, 0.9);
+  const lineMat = new THREE.MeshStandardMaterial({ 
+    color: 0x444444,
+    transparent: true,
+    opacity: 0.15,
+    roughness: 1.0
+  });
+  const gridLines = new THREE.Mesh(lineGeo, lineMat);
+  gridLines.rotation.x = -Math.PI / 2;
+  gridLines.position.y = 0.101;
+  group.add(gridLines);
   
   return group;
 }
@@ -1249,6 +1272,28 @@ export class Renderer {
     
     // Update or create buildings
     for (const building of buildings) {
+      // Skip rendering tile if there's a building on top of it
+      if (building.type === 'tile') {
+        const hasBuildingOnTop = buildings.some(b => 
+          b.type !== 'tile' && 
+          b.tile.x <= building.tile.x && 
+          b.tile.x + (b.width || 1) > building.tile.x &&
+          b.tile.y <= building.tile.y && 
+          b.tile.y + (b.height || 1) > building.tile.y
+        );
+        if (hasBuildingOnTop) {
+          // Remove existing tile model if it was previously rendered
+          if (this.buildingsData.has(building.id)) {
+            const oldData = this.buildingsData.get(building.id);
+            if (oldData) {
+              this.scene.remove(oldData.group);
+            }
+            this.buildingsData.delete(building.id);
+          }
+          continue;
+        }
+      }
+      
       if (!this.buildingsData.has(building.id)) {
         const teamColor = this.getTeamColor(building.ownerId);
         let group: THREE.Group;
