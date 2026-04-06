@@ -368,67 +368,157 @@ function createTileModel(teamColor: number): THREE.Group {
 
 function createBaseModel(teamColor: number): THREE.Group {
   const group = new THREE.Group();
-  const wallColor = 0xaaaaaa;
+  const wallColor = 0x8a8a8a;
   const roofColor = new THREE.Color(teamColor).multiplyScalar(0.8).getHex();
+  const accentColor = new THREE.Color(teamColor).getHex();
 
-  // Foundation/platform (Base is 2x3 tiles)
-  const foundGeo = new THREE.BoxGeometry(1.95, 0.08, 2.95);
-  const foundMat = new THREE.MeshStandardMaterial({ color: 0x666666, roughness: 0.9 });
+  // Foundation - large platform covering 2x3 footprint
+  const foundGeo = new THREE.BoxGeometry(1.98, 0.1, 2.98);
+  const foundMat = new THREE.MeshStandardMaterial({ color: 0x4a4a4a, roughness: 0.9 });
   const foundation = new THREE.Mesh(foundGeo, foundMat);
-  foundation.position.y = 0.04;
+  foundation.position.y = 0.05;
   group.add(foundation);
 
-  // Main building walls (stretch to fit the new foundation)
-  const wallGeo = new THREE.BoxGeometry(1.5, 0.7, 2.5);
-  const wallMat = new THREE.MeshStandardMaterial({ color: wallColor, roughness: 0.8 });
-  const walls = new THREE.Mesh(wallGeo, wallMat);
-  walls.position.y = 0.43;
-  group.add(walls);
+  // Main building - left side (2x2 area)
+  const mainWallGeo = new THREE.BoxGeometry(1.0, 0.9, 1.8);
+  const mainWallMat = new THREE.MeshStandardMaterial({ color: wallColor, roughness: 0.7 });
+  const mainWall = new THREE.Mesh(mainWallGeo, mainWallMat);
+  mainWall.position.set(-0.3, 0.5, 0.2);
+  group.add(mainWall);
 
-  // Roof (pyramid stretched to fit)
-  const roofGeo = new THREE.ConeGeometry(1.15, 0.5, 4);
-  const roofMat = new THREE.MeshStandardMaterial({ color: roofColor, roughness: 0.6 });
-  const roof = new THREE.Mesh(roofGeo, roofMat);
-  roof.scale.set(1, 1, 2.5/1.5);
-  roof.position.y = 1.03;
-  roof.rotation.y = Math.PI / 4;
-  group.add(roof);
+  // Main roof - sloped
+  const mainRoofGeo = new THREE.BoxGeometry(1.1, 0.12, 1.9);
+  const mainRoofMat = new THREE.MeshStandardMaterial({ color: 0x3a3a3a, roughness: 0.6 });
+  const mainRoof = new THREE.Mesh(mainRoofGeo, mainRoofMat);
+  mainRoof.position.set(-0.3, 1.0, 0.2);
+  group.add(mainRoof);
 
-  // Front door
-  const doorGeo = new THREE.BoxGeometry(0.25, 0.35, 0.04);
-  const doorMat = new THREE.MeshStandardMaterial({ color: 0x5c3d2e });
-  const door = new THREE.Mesh(doorGeo, doorMat);
-  door.position.set(0, 0.26, -1.26);
-  group.add(door);
+  // Accent stripe on main building
+  const stripeGeo = new THREE.BoxGeometry(1.02, 0.15, 1.82);
+  const stripeMat = new THREE.MeshStandardMaterial({ color: accentColor });
+  const stripe = new THREE.Mesh(stripeGeo, stripeMat);
+  stripe.position.set(-0.3, 0.35, 0.2);
+  group.add(stripe);
 
-  // Windows (2 on front, 1 on each side)
-  const winGeo = new THREE.BoxGeometry(0.15, 0.15, 0.04);
-  const winMat = new THREE.MeshStandardMaterial({ color: 0x88ccff, emissive: 0x224466, emissiveIntensity: 0.3 });
-  
-  const win1 = new THREE.Mesh(winGeo, winMat);
-  win1.position.set(-0.35, 0.55, -1.26);
-  group.add(win1);
+  // Windows on main building front
+  const winGeo = new THREE.BoxGeometry(0.18, 0.2, 0.06);
+  const winMat = new THREE.MeshStandardMaterial({ color: 0x88ccff, emissive: 0x224466, emissiveIntensity: 0.4 });
+  const winPositions = [[-0.5, 0.7], [-0.1, 0.7], [0.1, 0.7]];
+  for (const [wx, wy] of winPositions) {
+    const win = new THREE.Mesh(winGeo, winMat);
+    win.position.set(wx, wy, -0.7);
+    group.add(win);
+  }
 
-  const win2 = new THREE.Mesh(winGeo, winMat);
-  win2.position.set(0.35, 0.55, -1.26);
-  group.add(win2);
+  // Side windows
+  const sideWinGeo = new THREE.BoxGeometry(0.06, 0.2, 0.18);
+  const sideWin1 = new THREE.Mesh(sideWinGeo, winMat);
+  sideWin1.position.set(-0.8, 0.7, 0.2);
+  group.add(sideWin1);
+  const sideWin2 = new THREE.Mesh(sideWinGeo, winMat);
+  sideWin2.position.set(0.2, 0.7, 0.2);
+  group.add(sideWin2);
 
-  const win3 = new THREE.Mesh(winGeo, winMat);
-  win3.rotation.y = Math.PI / 2;
-  win3.position.set(-0.76, 0.55, 0);
-  group.add(win3);
+  // Main entrance door
+  const doorGeo = new THREE.BoxGeometry(0.35, 0.5, 0.08);
+  const doorMat = new THREE.MeshStandardMaterial({ color: 0x3d2e1e });
+  const mainDoor = new THREE.Mesh(doorGeo, doorMat);
+  mainDoor.position.set(-0.3, 0.3, -0.7);
+  group.add(mainDoor);
 
-  const win4 = new THREE.Mesh(winGeo, winMat);
-  win4.rotation.y = Math.PI / 2;
-  win4.position.set(0.76, 0.55, 0);
-  group.add(win4);
+  // Parking garage - right side (2x1 area, open front)
+  const garageFloorGeo = new THREE.BoxGeometry(0.9, 0.06, 0.9);
+  const garageFloorMat = new THREE.MeshStandardMaterial({ color: 0x333333, roughness: 0.95 });
+  const garageFloor = new THREE.Mesh(garageFloorGeo, garageFloorMat);
+  garageFloor.position.set(0.55, 0.08, -0.5);
+  group.add(garageFloor);
 
-  // Antenna
-  const antGeo = new THREE.CylinderGeometry(0.02, 0.02, 0.8);
-  const antMat = new THREE.MeshStandardMaterial({ color: 0x333333 });
+  // Garage back wall
+  const garageBackGeo = new THREE.BoxGeometry(0.9, 0.6, 0.08);
+  const garageBackMat = new THREE.MeshStandardMaterial({ color: 0x5a5a5a, roughness: 0.8 });
+  const garageBack = new THREE.Mesh(garageBackGeo, garageBackMat);
+  garageBack.position.set(0.55, 0.35, -0.96);
+  group.add(garageBack);
+
+  // Garage left wall (partial - for entrance)
+  const garageLeftGeo = new THREE.BoxGeometry(0.08, 0.6, 0.9);
+  const garageLeft = new THREE.Mesh(garageLeftGeo, garageBackMat);
+  garageLeft.position.set(0.04, 0.35, -0.5);
+  group.add(garageLeft);
+
+  // Garage right wall
+  const garageRight = new THREE.Mesh(garageLeftGeo, garageBackMat);
+  garageRight.position.set(1.06, 0.35, -0.5);
+  group.add(garageRight);
+
+  // Garage roof
+  const garageRoofGeo = new THREE.BoxGeometry(1.0, 0.1, 1.0);
+  const garageRoofMat = new THREE.MeshStandardMaterial({ color: 0x4a4a4a, roughness: 0.7 });
+  const garageRoof = new THREE.Mesh(garageRoofGeo, garageRoofMat);
+  garageRoof.position.set(0.55, 0.7, -0.5);
+  group.add(garageRoof);
+
+  // "HARVESTER PARKING" sign
+  const signGeo = new THREE.BoxGeometry(0.5, 0.15, 0.04);
+  const signMat = new THREE.MeshStandardMaterial({ color: accentColor });
+  const sign = new THREE.Mesh(signGeo, signMat);
+  sign.position.set(0.55, 0.55, -0.05);
+  group.add(sign);
+
+  // Support pillar for garage
+  const pillarGeo = new THREE.CylinderGeometry(0.04, 0.04, 0.7, 8);
+  const pillarMat = new THREE.MeshStandardMaterial({ color: 0x666666 });
+  const pillar = new THREE.Mesh(pillarGeo, pillarMat);
+  pillar.position.set(0.04, 0.4, 0.0);
+  group.add(pillar);
+
+  // Radar dish on top
+  const dishGeo = new THREE.SphereGeometry(0.15, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2);
+  const dishMat = new THREE.MeshStandardMaterial({ color: 0xcccccc, metalness: 0.6 });
+  const dish = new THREE.Mesh(dishGeo, dishMat);
+  dish.position.set(-0.3, 1.15, 0.2);
+  group.add(dish);
+
+  const dishStemGeo = new THREE.CylinderGeometry(0.02, 0.02, 0.15);
+  const dishStem = new THREE.Mesh(dishStemGeo, pillarMat);
+  dishStem.position.set(-0.3, 1.05, 0.2);
+  group.add(dishStem);
+
+  // Antenna array
+  const antGeo = new THREE.CylinderGeometry(0.015, 0.015, 0.5);
+  const antMat = new THREE.MeshStandardMaterial({ color: 0x444444 });
   const antenna = new THREE.Mesh(antGeo, antMat);
-  antenna.position.set(-0.4, 1.4, -0.4);
+  antenna.position.set(0.3, 1.2, 0.6);
   group.add(antenna);
+
+  const antTopGeo = new THREE.SphereGeometry(0.03, 8, 8);
+  const antTopMat = new THREE.MeshStandardMaterial({ color: 0xff0000, emissive: 0xff0000, emissiveIntensity: 0.5 });
+  const antTop = new THREE.Mesh(antTopGeo, antTopMat);
+  antTop.position.set(0.3, 1.45, 0.6);
+  group.add(antTop);
+
+  // Ground details - industrial elements
+  const pipeGeo = new THREE.CylinderGeometry(0.03, 0.03, 0.6, 8);
+  const pipeMat = new THREE.MeshStandardMaterial({ color: 0x666666 });
+  
+  const pipe1 = new THREE.Mesh(pipeGeo, pipeMat);
+  pipe1.rotation.z = Math.PI / 2;
+  pipe1.position.set(-0.9, 0.35, 0.5);
+  group.add(pipe1);
+
+  const pipe2 = new THREE.Mesh(pipeGeo, pipeMat);
+  pipe2.rotation.x = Math.PI / 2;
+  pipe2.position.set(0.9, 0.35, 0.5);
+  group.add(pipe2);
+
+  // Warning stripes on garage entrance
+  const stripeGeo2 = new THREE.BoxGeometry(0.08, 0.4, 0.02);
+  const stripeMat2 = new THREE.MeshStandardMaterial({ color: 0xffaa00 });
+  for (let i = 0; i < 3; i++) {
+    const stripe = new THREE.Mesh(stripeGeo2, stripeMat2);
+    stripe.position.set(0.04 + i * 0.35, 0.25, 0.01);
+    group.add(stripe);
+  }
 
   return group;
 }

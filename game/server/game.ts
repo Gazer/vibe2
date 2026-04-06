@@ -1013,14 +1013,15 @@ export class Game {
       if (harvState.returningToBase) {
         const base = this.state.buildings.get(harvState.baseId!);
         if (!base) {
-          // Base destroyed, stop harvesting
-          harvState.isHarvesting = false;
-          continue;
-        }
-        
-        // Check if at base (within 2 tiles for base size)
-        const distToBase = gridDistance(unit.tile, base.tile);
-        if (distToBase <= 2) {
+        // Base destroyed, stop harvesting
+        harvState.isHarvesting = false;
+        continue;
+      }
+      
+      // Check if at base unloading area
+      const unloadTile = this.getBaseUnloadTile(base);
+      const distToBase = gridDistance(unit.tile, unloadTile);
+      if (distToBase <= 1) {
           // Start unloading if not already
           if (!harvState.unloadStartTime) {
             harvState.unloadStartTime = now;
@@ -1074,8 +1075,8 @@ export class Game {
             }
           }
         } else if (!unit.targetTile) {
-          // Not at base and no target, navigate to base
-          unit.targetTile = { ...base.tile };
+          // Not at base and no target, navigate to base unload area
+          unit.targetTile = this.getBaseUnloadTile(base);
         }
         continue;
       }
@@ -1166,13 +1167,20 @@ export class Game {
     }
   }
 
+  // Get the tile where harvesters should unload at the base (garage area)
+  private getBaseUnloadTile(base: BuildingState): GridPos {
+    // Base is 2x3, garage is at the front-right
+    // Return tile at (base.tile.x + 1, base.tile.y + 1) - front of the garage
+    return { x: base.tile.x + 1, y: base.tile.y + 1 };
+  }
+
   private sendHarvesterToBase(unit: UnitState): void {
     if (!unit.harvesterState) return;
     
     const base = this.state.buildings.get(unit.harvesterState.baseId!);
     if (base) {
       unit.harvesterState.returningToBase = true;
-      unit.targetTile = { ...base.tile };
+      unit.targetTile = this.getBaseUnloadTile(base);
     } else {
       unit.harvesterState.isHarvesting = false;
     }
@@ -1203,16 +1211,22 @@ export class Game {
     return closestResource;
   }
 
-  // Find a parking spot outside the base for idle harvesters
+  // Find a parking spot outside the base for idle harvesters (avoid the garage area)
   private findParkingSpotNearBase(baseTile: GridPos, excludeUnitId: EntityId): GridPos | null {
-    // Base is 2x2, so look for spots starting at distance 3
-    for (let radius = 3; radius <= 5; radius++) {
+    // Base is 2x3, garage is at (baseTile.x + 1, baseTile.y + 1)
+    const garageTile = { x: baseTile.x + 1, y: baseTile.y + 1 };
+    
+    // Start at distance 3 to avoid the garage and base footprint
+    for (let radius = 3; radius <= 6; radius++) {
       for (let dx = -radius; dx <= radius; dx++) {
         for (let dy = -radius; dy <= radius; dy++) {
           // Only check perimeter at this radius
           if (Math.abs(dx) !== radius && Math.abs(dy) !== radius) continue;
           
           const tile = { x: baseTile.x + dx, y: baseTile.y + dy };
+          
+          // Skip the garage tile
+          if (tile.x === garageTile.x && tile.y === garageTile.y) continue;
           
           // Check bounds
           if (tile.x < 0 || tile.x >= this.state.mapSize.width ||
