@@ -246,6 +246,117 @@
       color: #ccc;
     }
 
+    /* Network Stats Panel */
+    #network-stats-panel {
+      position: fixed;
+      bottom: 10px;
+      right: 10px;
+      background: rgba(0, 0, 0, 0.85);
+      padding: 10px 15px;
+      border-radius: 6px;
+      border: 1px solid rgba(52, 152, 219, 0.4);
+      z-index: 20;
+      font-family: 'Monaco', 'Consolas', monospace;
+      font-size: 11px;
+      min-width: 220px;
+      display: none;
+    }
+
+    #network-stats-panel.visible {
+      display: block;
+    }
+
+    .net-stats-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 8px;
+      padding-bottom: 6px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.15);
+    }
+
+    .net-stats-title {
+      color: #3498db;
+      font-weight: bold;
+      font-size: 12px;
+    }
+
+    .net-stats-connection {
+      padding: 2px 6px;
+      border-radius: 3px;
+      font-size: 10px;
+      font-weight: bold;
+    }
+
+    .net-stats-connection.connected {
+      background: rgba(46, 204, 113, 0.3);
+      color: #2ecc71;
+    }
+
+    .net-stats-connection.disconnected {
+      background: rgba(231, 76, 60, 0.3);
+      color: #e74c3c;
+    }
+
+    .net-stats-row {
+      display: flex;
+      justify-content: space-between;
+      padding: 3px 0;
+      color: #bbb;
+    }
+
+    .net-stats-label {
+      color: #888;
+    }
+
+    .net-stats-value {
+      color: #fff;
+      font-weight: bold;
+    }
+
+    .net-stats-value.in {
+      color: #2ecc71;
+    }
+
+    .net-stats-value.out {
+      color: #e74c3c;
+    }
+
+    .net-stats-divider {
+      border-top: 1px solid rgba(255, 255, 255, 0.1);
+      margin: 6px 0;
+    }
+
+    .net-stats-totals {
+      font-size: 10px;
+      color: #666;
+    }
+
+    .net-stats-value.savings {
+      color: #2ecc71;
+    }
+
+    #network-stats-toggle {
+      position: fixed;
+      bottom: 10px;
+      right: 10px;
+      background: rgba(0, 0, 0, 0.7);
+      border: 1px solid rgba(52, 152, 219, 0.4);
+      color: #3498db;
+      padding: 4px 8px;
+      border-radius: 4px;
+      cursor: pointer;
+      font-size: 11px;
+      font-family: inherit;
+      z-index: 19;
+      transition: background 0.2s;
+    }
+
+    #network-stats-toggle:hover {
+      background: rgba(0, 0, 0, 0.9);
+      border-color: #3498db;
+    }
+
     #controls-content kbd {
       background: #333;
       padding: 2px 6px;
@@ -587,6 +698,79 @@
 
   <div id="minimap-container">
     <canvas id="minimap" width="200" height="150"></canvas>
+  </div>
+
+  <!-- Network Stats Toggle Button -->
+  <button id="network-stats-toggle">NET</button>
+
+  <!-- Network Stats Panel -->
+  <div id="network-stats-panel">
+    <div class="net-stats-header">
+      <span class="net-stats-title">Network Stats</span>
+      <span id="net-connection-status" class="net-stats-connection connected">CONNECTED</span>
+    </div>
+    
+    <div class="net-stats-row">
+      <span class="net-stats-label">Latency:</span>
+      <span id="net-latency" class="net-stats-value">--ms</span>
+    </div>
+    
+    <div class="net-stats-divider"></div>
+    
+    <div class="net-stats-row">
+      <span class="net-stats-label">Messages In:</span>
+      <span id="net-msg-in" class="net-stats-value in">0/s</span>
+    </div>
+    <div class="net-stats-row">
+      <span class="net-stats-label">Messages Out:</span>
+      <span id="net-msg-out" class="net-stats-value out">0/s</span>
+    </div>
+    
+    <div class="net-stats-divider"></div>
+    
+    <div class="net-stats-row">
+      <span class="net-stats-label">Bandwidth In:</span>
+      <span id="net-bytes-in" class="net-stats-value in">0 B/s</span>
+    </div>
+    <div class="net-stats-row">
+      <span class="net-stats-label">Bandwidth Out:</span>
+      <span id="net-bytes-out" class="net-stats-value out">0 B/s</span>
+    </div>
+    
+    <div class="net-stats-divider"></div>
+    
+    <div class="net-stats-totals">
+      <div class="net-stats-row">
+        <span class="net-stats-label">Total Received:</span>
+        <span id="net-total-in" class="net-stats-value">0 B</span>
+      </div>
+      <div class="net-stats-row">
+        <span class="net-stats-label">Total Sent:</span>
+        <span id="net-total-out" class="net-stats-value">0 B</span>
+      </div>
+      <div class="net-stats-row">
+        <span class="net-stats-label">Messages:</span>
+        <span id="net-total-msg" class="net-stats-value">0 / 0</span>
+      </div>
+    </div>
+    
+    <div class="net-stats-divider"></div>
+    
+    <div class="net-stats-totals">
+      <div style="font-size: 10px; color: #3498db; margin-bottom: 4px;">Diff Compression</div>
+      <div class="net-stats-row">
+        <span class="net-stats-label">Full / Diff:</span>
+        <span id="net-diff-counts" class="net-stats-value">0 / 0</span>
+      </div>
+      <div class="net-stats-row">
+        <span class="net-stats-label">Avg Size:</span>
+        <span id="net-diff-avg" class="net-stats-value">-- / --</span>
+      </div>
+      <div class="net-stats-row">
+        <span class="net-stats-label">Savings:</span>
+        <span id="net-diff-savings" class="net-stats-value savings">--%</span>
+      </div>
+    </div>
   </div>
 
   <script type="module" src="./client/main.ts"></script>

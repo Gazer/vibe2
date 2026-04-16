@@ -120,9 +120,33 @@ export type VisibleGameState = {
 // Server -> Client Messages
 // ============================================
 
+// Diff types for incremental updates
+export type EntityDiff<T> = {
+  added: T[];           // New entities
+  removed: EntityId[];  // Removed entity IDs
+  updated: (Partial<T> & { id: EntityId })[]; // Changed entities (only changed fields + id)
+};
+
+export type VisibilityDiff = {
+  added: Record<string, TileVisibility>;    // Newly visible tiles
+  removed: string[];                         // No longer visible tiles
+};
+
+export type StateDiff = {
+  seq: number;                              // Sequence number for ordering
+  status?: GameStatus;                      // Only if changed
+  connectedPlayers?: number;                // Only if changed
+  units?: EntityDiff<UnitState>;
+  buildings?: EntityDiff<BuildingState>;
+  resources?: EntityDiff<ResourceState>;
+  player?: Partial<PlayerState>;            // Only changed player fields
+  visibility?: VisibilityDiff;
+};
+
 export type ServerMessage =
   | { type: 'init'; playerId: PlayerId; state: VisibleGameState; mapSize: { width: number; height: number } }
   | { type: 'update'; state: VisibleGameState }
+  | { type: 'updateDiff'; diff: StateDiff }
   | { type: 'spawn'; entity: UnitState | BuildingState }
   | { type: 'despawn'; entityId: EntityId }
   | { type: 'playerJoined'; playerId: PlayerId }

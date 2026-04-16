@@ -3,6 +3,7 @@
 // ============================================
 
 import { NetworkClient } from './net';
+import { NetworkStats } from './netStats';
 import { Renderer } from './renderer';
 import { InputHandler } from './input';
 import { GameClient } from './game';
@@ -17,6 +18,9 @@ let minimap: Minimap;
 
 // Timing
 let lastTime = 0;
+
+// Network stats UI state
+let networkStatsVisible = false;
 
 function init(): void {
   console.log('🎮 RTS Client starting...');
@@ -66,6 +70,9 @@ function init(): void {
   controlsToggle?.addEventListener('click', () => {
     controlsContent?.classList.toggle('visible');
   });
+
+  // Setup network stats toggle
+  setupNetworkStatsUI();
 
   // Connect to server
   network.connect(
@@ -190,4 +197,116 @@ if (document.readyState === 'loading') {
   document.addEventListener('DOMContentLoaded', init);
 } else {
   init();
+}
+
+// ============================================
+// Network Stats UI
+// ============================================
+
+function setupNetworkStatsUI(): void {
+  const toggleBtn = document.getElementById('network-stats-toggle');
+  const panel = document.getElementById('network-stats-panel');
+  
+  if (toggleBtn && panel) {
+    toggleBtn.addEventListener('click', () => {
+      networkStatsVisible = !networkStatsVisible;
+      panel.classList.toggle('visible', networkStatsVisible);
+      toggleBtn.style.display = networkStatsVisible ? 'none' : 'block';
+    });
+    
+    // Close panel when clicking the header (acts as close button)
+    const header = panel.querySelector('.net-stats-header');
+    if (header) {
+      header.addEventListener('click', () => {
+        networkStatsVisible = false;
+        panel.classList.remove('visible');
+        toggleBtn.style.display = 'block';
+      });
+      (header as HTMLElement).style.cursor = 'pointer';
+    }
+  }
+  
+  // Update stats every 500ms
+  setInterval(updateNetworkStatsUI, 500);
+}
+
+function updateNetworkStatsUI(): void {
+  if (!network) return;
+  
+  const metrics = network.getMetrics();
+  
+  // Connection status
+  const statusEl = document.getElementById('net-connection-status');
+  if (statusEl) {
+    statusEl.textContent = metrics.connected ? 'CONNECTED' : 'DISCONNECTED';
+    statusEl.className = `net-stats-connection ${metrics.connected ? 'connected' : 'disconnected'}`;
+  }
+  
+  // Latency
+  const latencyEl = document.getElementById('net-latency');
+  if (latencyEl) {
+    latencyEl.textContent = metrics.latency > 0 ? `${metrics.latency}ms` : '--ms';
+  }
+  
+  // Messages per second
+  const msgInEl = document.getElementById('net-msg-in');
+  if (msgInEl) {
+    msgInEl.textContent = `${metrics.messagesPerSecondIn}/s`;
+  }
+  
+  const msgOutEl = document.getElementById('net-msg-out');
+  if (msgOutEl) {
+    msgOutEl.textContent = `${metrics.messagesPerSecondOut}/s`;
+  }
+  
+  // Bandwidth (bytes per second)
+  const bytesInEl = document.getElementById('net-bytes-in');
+  if (bytesInEl) {
+    bytesInEl.textContent = NetworkStats.formatRate(metrics.bytesPerSecondIn);
+  }
+  
+  const bytesOutEl = document.getElementById('net-bytes-out');
+  if (bytesOutEl) {
+    bytesOutEl.textContent = NetworkStats.formatRate(metrics.bytesPerSecondOut);
+  }
+  
+  // Totals
+  const totalInEl = document.getElementById('net-total-in');
+  if (totalInEl) {
+    totalInEl.textContent = NetworkStats.formatBytes(metrics.bytesReceived);
+  }
+  
+  const totalOutEl = document.getElementById('net-total-out');
+  if (totalOutEl) {
+    totalOutEl.textContent = NetworkStats.formatBytes(metrics.bytesSent);
+  }
+  
+  const totalMsgEl = document.getElementById('net-total-msg');
+  if (totalMsgEl) {
+    totalMsgEl.textContent = `${metrics.messagesReceived} / ${metrics.messagesSent}`;
+  }
+  
+  // Diff compression stats
+  const diffCountsEl = document.getElementById('net-diff-counts');
+  if (diffCountsEl) {
+    diffCountsEl.textContent = `${metrics.fullUpdates} / ${metrics.diffUpdates}`;
+  }
+  
+  const diffAvgEl = document.getElementById('net-diff-avg');
+  if (diffAvgEl) {
+    const avgFull = metrics.avgFullSize > 0 ? NetworkStats.formatBytes(metrics.avgFullSize) : '--';
+    const avgDiff = metrics.avgDiffSize > 0 ? NetworkStats.formatBytes(metrics.avgDiffSize) : '--';
+    diffAvgEl.textContent = `${avgFull} / ${avgDiff}`;
+  }
+  
+  const diffSavingsEl = document.getElementById('net-diff-savings');
+  if (diffSavingsEl) {
+    if (metrics.avgFullSize > 0 && metrics.diffUpdates > 0) {
+      const savings = Math.round((1 - metrics.compressionRatio) * 100);
+      diffSavingsEl.textContent = `${savings}%`;
+      diffSavingsEl.style.color = savings > 50 ? '#2ecc71' : savings > 20 ? '#f1c40f' : '#e74c3c';
+    } else {
+      diffSavingsEl.textContent = '--%';
+    }
+  }
 }

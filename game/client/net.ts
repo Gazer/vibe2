@@ -10,7 +10,10 @@ import type {
   GridPos,
   EntityId,
   EntityType,
+  StateDiff,
 } from '../shared/types';
+import { applyStateDiff } from '../shared/stateDiff';
+import { NetworkStats, type NetworkMetrics } from './netStats';
 
 const PLAYER_ID_KEY = 'rts_player_id';
 
@@ -24,6 +27,13 @@ export class NetworkClient {
   private reconnectAttempts = 0;
   private maxReconnectAttempts = 5;
   private storedPlayerId: PlayerId | null = null;
+  
+  // Current game state (for applying diffs)
+  private currentState: VisibleGameState | null = null;
+  private lastSeq = 0;
+  
+  // Network statistics
+  private stats: NetworkStats;
 
   constructor(private serverUrl: string = 'ws://localhost:3001') {
     // Load stored player ID
@@ -31,6 +41,9 @@ export class NetworkClient {
     if (this.storedPlayerId) {
       console.log(`📦 Found stored player ID: ${this.storedPlayerId}`);
     }
+    
+    // Initialize network stats
+    this.stats = new NetworkStats();
   }
 
   connect(onConnect: ConnectionCallback, onUpdate: UpdateCallback): void {
@@ -47,6 +60,7 @@ export class NetworkClient {
     this.ws.onopen = () => {
       console.log('✅ Connected to server');
       this.reconnectAttempts = 0;
+      this.stats.setConnected(true);
       
       // Send join message with stored player ID (if any)
       const joinMessage: ClientMessage = { 
@@ -59,7 +73,12 @@ export class NetworkClient {
 
     this.ws.onmessage = (event) => {
       try {
-        const message = JSON.parse(event.data) as ServerMessage;
+        const rawData = event.data as string;
+        const message = JSON.parse(rawData) as ServerMessage;
+        
+        // Record stats before handling
+        this.stats.recordMessageReceived(rawData, message.type);
+        
         this.handleMessage(message);
       } catch (e) {
         console.error('Failed to parse message:', e);
@@ -68,6 +87,7 @@ export class NetworkClient {
 
     this.ws.onclose = () => {
       console.log('❌ Disconnected from server');
+      this.stats.setConnected(false);
       this.attemptReconnect();
     };
 
@@ -95,14 +115,32 @@ export class NetworkClient {
         localStorage.setItem(PLAYER_ID_KEY, message.playerId);
         this.storedPlayerId = message.playerId;
         
+        // Initialize current state
+        this.currentState = message.state;
+        this.lastSeq = 0;
+        
         if (this.onConnect) {
           this.onConnect(message.playerId, message.state, message.mapSize);
         }
         break;
 
       case 'update':
+        // Full state update (first update after connect or fallback)
+        this.currentState = message.state;
         if (this.onUpdate) {
           this.onUpdate(message.state);
+        }
+        break;
+
+      case 'updateDiff':
+        // Incremental diff update
+        if (this.currentState && message.diff.seq > this.lastSeq) {
+          this.currentState = applyStateDiff(this.currentState, message.diff);
+          this.lastSeq = message.diff.seq;
+          
+          if (this.onUpdate) {
+            this.onUpdate(this.currentState);
+          }
         }
         break;
 
@@ -127,7 +165,9 @@ export class NetworkClient {
 
   private send(message: ClientMessage): void {
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
-      this.ws.send(JSON.stringify(message));
+      const data = JSON.stringify(message);
+      this.stats.recordMessageSent(data, message.type);
+      this.ws.send(data);
     }
   }
 
@@ -165,6 +205,20 @@ export class NetworkClient {
       this.ws.close();
       this.ws = null;
     }
+    this.stats.setConnected(false);
+  }
+
+  // Network statistics API
+  getStats(): NetworkStats {
+    return this.stats;
+  }
+
+  getMetrics(): NetworkMetrics {
+    return this.stats.getMetrics();
+  }
+
+  getFormattedStats(): string {
+    return this.stats.getFormattedSummary();
   }
 
   // Clear stored player ID (for testing/reset)

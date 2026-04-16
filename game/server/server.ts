@@ -7,13 +7,22 @@ import {
   type PlayerId,
   type ServerMessage,
   type ClientMessage,
+  type VisibleGameState,
   GAME_CONSTANTS,
   generateEntityId,
 } from '../shared/types';
+import { generateStateDiff, isDiffEmpty, cloneState } from '../shared/stateDiff';
+
+// Player connection state including last sent state for diffing
+type PlayerConnection = {
+  ws: any;
+  lastSentState: VisibleGameState | null;
+  seq: number;  // Sequence number for ordering
+};
 
 // Store connected players (ws -> playerId mapping happens after join)
 const connections = new Map<any, PlayerId>();
-const players = new Map<PlayerId, { ws: any }>();
+const players = new Map<PlayerId, PlayerConnection>();
 const game = new Game();
 
 console.log('🎮 RTS Server starting...');
@@ -98,7 +107,7 @@ function handleJoin(ws: any, requestedPlayerId?: PlayerId): void {
   
   // Store connection mapping
   connections.set(ws, playerId);
-  players.set(playerId, { ws });
+  players.set(playerId, { ws, lastSentState: null, seq: 0 });
   
   // Add player to game if not reconnecting
   if (!isReconnect) {
@@ -196,12 +205,34 @@ setInterval(() => {
   }
   
   // Send updates to all connected players (filtered by FoW)
-  for (const [playerId] of players) {
-    const updateMessage: ServerMessage = {
-      type: 'update',
-      state: game.getVisibleStateForPlayer(playerId),
-    };
-    sendToPlayer(playerId, updateMessage);
+  for (const [playerId, playerConn] of players) {
+    const newState = game.getVisibleStateForPlayer(playerId);
+    
+    // If we have a previous state, send a diff; otherwise send full state
+    if (playerConn.lastSentState) {
+      playerConn.seq++;
+      const diff = generateStateDiff(playerConn.lastSentState, newState, playerConn.seq);
+      
+      // Only send if there are actual changes
+      if (!isDiffEmpty(diff)) {
+        const diffMessage: ServerMessage = {
+          type: 'updateDiff',
+          diff,
+        };
+        playerConn.ws.send(JSON.stringify(diffMessage));
+        
+        // Update stored state
+        playerConn.lastSentState = cloneState(newState);
+      }
+    } else {
+      // First update - send full state
+      const updateMessage: ServerMessage = {
+        type: 'update',
+        state: newState,
+      };
+      playerConn.ws.send(JSON.stringify(updateMessage));
+      playerConn.lastSentState = cloneState(newState);
+    }
   }
 }, GAME_CONSTANTS.TICK_MS);
 
