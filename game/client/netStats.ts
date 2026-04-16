@@ -155,6 +155,13 @@ export class NetworkStats {
   }
   
   /**
+   * Set latency directly (from ping/pong measurement)
+   */
+  setLatency(latencyMs: number): void {
+    this.latency = Math.round(latencyMs);
+  }
+  
+  /**
    * Set connection status
    */
   setConnected(connected: boolean): void {
@@ -195,10 +202,12 @@ export class NetworkStats {
   /**
    * Format bytes for display
    */
-  static formatBytes(bytes: number): string {
-    if (bytes < 1024) return `${bytes} B`;
-    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-    return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+  static formatBytes(bytes: number, decimals: number = 0): string {
+    if (bytes < 1024) {
+      return decimals > 0 ? `${bytes.toFixed(decimals)} B` : `${Math.round(bytes)} B`;
+    }
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(decimals || 1)} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(decimals || 2)} MB`;
   }
   
   /**

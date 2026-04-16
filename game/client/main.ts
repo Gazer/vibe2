@@ -294,8 +294,8 @@ function updateNetworkStatsUI(): void {
   
   const diffAvgEl = document.getElementById('net-diff-avg');
   if (diffAvgEl) {
-    const avgFull = metrics.avgFullSize > 0 ? NetworkStats.formatBytes(metrics.avgFullSize) : '--';
-    const avgDiff = metrics.avgDiffSize > 0 ? NetworkStats.formatBytes(metrics.avgDiffSize) : '--';
+    const avgFull = metrics.avgFullSize > 0 ? NetworkStats.formatBytes(metrics.avgFullSize, 2) : '--';
+    const avgDiff = metrics.avgDiffSize > 0 ? NetworkStats.formatBytes(metrics.avgDiffSize, 2) : '--';
     diffAvgEl.textContent = `${avgFull} / ${avgDiff}`;
   }
   

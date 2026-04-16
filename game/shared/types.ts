@@ -151,7 +151,8 @@ export type ServerMessage =
   | { type: 'despawn'; entityId: EntityId }
   | { type: 'playerJoined'; playerId: PlayerId }
   | { type: 'playerLeft'; playerId: PlayerId }
-  | { type: 'gameOver'; winnerId: PlayerId };
+  | { type: 'gameOver'; winnerId: PlayerId }
+  | { type: 'pong'; timestamp: number };
 
 // ============================================
 // Client -> Server Messages
@@ -165,7 +166,8 @@ export type ClientMessage =
   | { type: 'build'; buildingType: EntityType; tile: GridPos }
   | { type: 'train'; buildingId: EntityId; unitType: EntityType }
   | { type: 'stop'; unitIds: EntityId[] }
-  | { type: 'harvest'; harvesterId: EntityId; resourceId: EntityId };
+  | { type: 'harvest'; harvesterId: EntityId; resourceId: EntityId }
+  | { type: 'ping'; timestamp: number };
 
 // ============================================
 // Game Constants

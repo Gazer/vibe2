@@ -34,6 +34,10 @@ export class NetworkClient {
   
   // Network statistics
   private stats: NetworkStats;
+  
+  // Ping interval
+  private pingInterval: number | null = null;
+  private pendingPingTimestamp: number = 0;
 
   constructor(private serverUrl: string = 'ws://localhost:3001') {
     // Load stored player ID
@@ -62,6 +66,9 @@ export class NetworkClient {
       this.reconnectAttempts = 0;
       this.stats.setConnected(true);
       
+      // Start ping interval
+      this.startPingInterval();
+      
       // Send join message with stored player ID (if any)
       const joinMessage: ClientMessage = { 
         type: 'join', 
@@ -88,6 +95,7 @@ export class NetworkClient {
     this.ws.onclose = () => {
       console.log('❌ Disconnected from server');
       this.stats.setConnected(false);
+      this.stopPingInterval();
       this.attemptReconnect();
     };
 
@@ -160,6 +168,15 @@ export class NetworkClient {
       case 'gameOver':
         console.log(`🏆 Game over! Winner: ${message.winnerId}`);
         break;
+      
+      case 'pong':
+        // Calculate latency from the timestamp we sent
+        if (this.pendingPingTimestamp > 0) {
+          const latency = Date.now() - this.pendingPingTimestamp;
+          this.stats.setLatency(latency);
+          this.pendingPingTimestamp = 0;
+        }
+        break;
     }
   }
 
@@ -169,6 +186,27 @@ export class NetworkClient {
       this.stats.recordMessageSent(data, message.type);
       this.ws.send(data);
     }
+  }
+
+  // Ping/Pong for latency measurement
+  private startPingInterval(): void {
+    this.stopPingInterval();
+    this.sendPing(); // Send first ping immediately
+    this.pingInterval = window.setInterval(() => {
+      this.sendPing();
+    }, 5000);
+  }
+
+  private stopPingInterval(): void {
+    if (this.pingInterval !== null) {
+      clearInterval(this.pingInterval);
+      this.pingInterval = null;
+    }
+  }
+
+  private sendPing(): void {
+    this.pendingPingTimestamp = Date.now();
+    this.send({ type: 'ping', timestamp: this.pendingPingTimestamp });
   }
 
   // Public API for sending commands
